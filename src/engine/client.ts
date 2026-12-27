@@ -1,0 +1,23 @@
+import EngineWorker from './worker?worker&inline';
+import type { Req, Res } from './worker';
+
+let w: Worker | null = null, seq = 0;
+const open = new Map<number, { on?: (r: Res) => void; ok: (r: Res[]) => void; no: (e: Error) => void; got: Res[] }>();
+function worker() {
+  if (!w) {
+    w = new EngineWorker();
+    w.onmessage = (e: MessageEvent<Res>) => {
+      const r = e.data, o = open.get(r.n);
+      if (!o) return;
+      if ('error' in r) { open.delete(r.n); o.no(new Error(r.error)); } else if ('done' in r) { open.delete(r.n); o.ok(o.got); } else { o.got.push(r); o.on?.(r); }
+    };
+    w.onerror = (e) => { for (const o of open.values()) o.no(new Error(e.message || 'The geometry engine stopped.')); open.clear(); w = null; };
+  }
+  return w;
+}
+/** Runs geometry work off the main thread. Call `cancel` to ignore a result that is no longer wanted. */
+export function ask(q: Req, on?: (r: Res) => void): { done: Promise<Res[]>; cancel: () => void } {
+  const n = ++seq, done = new Promise<Res[]>((ok, no) => open.set(n, { on, ok, no, got: [] }));
+  worker().postMessage({ n, q });
+  return { done, cancel: () => open.delete(n) };
+}

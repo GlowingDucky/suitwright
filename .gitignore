@@ -1,0 +1,7 @@
+node_modules
+dist
+dist-single
+public/pose
+.env
+.env.local
+shots
