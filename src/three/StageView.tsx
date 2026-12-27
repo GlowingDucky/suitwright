@@ -6,7 +6,7 @@ import { type PieceMesh, Stage, type Tag } from './stage';
 
 export interface StageProps {
   body: Body; recipe: Recipe | null; pose?: PoseId; explode?: number; pieces?: PieceMesh[] | null; tags?: Tag[]; selected?: string | null; onPick?: (key: string | null) => void;
-  spin?: number; ruler?: boolean; className?: string; label: string; measure?: MeasureKey | null; scan?: Float32Array | null; focus?: string | null; angle?: number; children?: ReactNode;
+  spin?: number; ruler?: boolean; className?: string; label: string; measure?: MeasureKey | null; scan?: Float32Array | null; focus?: string | null; angle?: number; shift?: number; children?: ReactNode;
 }
 export const shapeOf = (r: Recipe | null) => r && JSON.stringify({ ...r, name: 0, colors: 0, finish: 0, parts: Object.fromEntries(Object.entries(r.parts).map(([k, c]) => [k, { ...c, tint: 0 }])) });
 
@@ -18,7 +18,8 @@ export const StageView = forwardRef<Stage | null, StageProps>(function StageView
   useEffect(() => {
     let st: Stage;
     try { st = new Stage(canvas.current!, { ruler: p.ruler }); } catch { setFailed(true); return; }
-    stage.current = st;
+    stage.current = st; st.shift = p.shift ?? 0;
+    if (p.shift) canvas.current!.style.touchAction = 'pan-y'; // the landing page must still scroll under a thumb
     const fit = () => st.resize(host.current!.clientWidth, host.current!.clientHeight), ro = new ResizeObserver(fit);
     ro.observe(host.current!); fit(); st.start();
     return () => { ro.disconnect(); st.dispose(); stage.current = null; };

@@ -1,0 +1,2 @@
+{ "name": "Suitwright", "short_name": "Suitwright", "description": "Armour made to your measurements, ready for your 3D printer.", "start_url": "./", "scope": "./", "display": "standalone", "background_color": "#12564f", "theme_color": "#0d443f",
+  "icons": [ { "src": "./icon-192.png", "sizes": "192x192", "type": "image/png" }, { "src": "./icon-512.png", "sizes": "512x512", "type": "image/png" }, { "src": "./icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "maskable" } ] }

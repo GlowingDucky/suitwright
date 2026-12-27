@@ -96,13 +96,14 @@ export class Stage {
   private tagEls = new Map<string, HTMLElement>();
   onTags?: (el: HTMLElement, x: number, y: number, hidden: boolean) => void;
   selected: string | null = null;
+  shift = 0;
   disposed = false;
 
   constructor(readonly canvas: HTMLCanvasElement, o: StageOpts = {}) {
     this.gl = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: !!o.alpha, preserveDrawingBuffer: !!o.preserve, powerPreference: 'high-performance' });
     this.gl.setPixelRatio(o.dpr ?? Math.min(2, window.devicePixelRatio || 1));
     this.gl.toneMapping = THREE.ACESFilmicToneMapping; this.gl.toneMappingExposure = 0.92;
-    this.gl.shadowMap.enabled = true; this.gl.shadowMap.type = THREE.PCFSoftShadowMap;
+    this.gl.shadowMap.enabled = true; this.gl.shadowMap.type = THREE.PCFShadowMap;
     if (!o.alpha) { this.scene.background = new THREE.Color(MAT); this.scene.fog = new THREE.Fog(new THREE.Color(MAT), 5.5, 10); }
     this.scene.environment = studio(this.gl); this.scene.environmentIntensity = 0.62;
     this.sun = new THREE.DirectionalLight(0xfff1dd, 2.1);
@@ -147,7 +148,10 @@ export class Stage {
 
   resize(w: number, h: number) {
     if (!w || !h) return;
-    this.gl.setSize(w, h, false); this.cam.aspect = w / h; this.cam.updateProjectionMatrix(); this.dirty = true;
+    this.gl.setSize(w, h, false); this.cam.aspect = w / h;
+    // Leaves room for text on the left without a visible seam in the floor.
+    if (this.shift && w > 860) this.cam.setViewOffset(w, h, -w * this.shift, 0, w, h); else this.cam.clearViewOffset();
+    this.cam.updateProjectionMatrix(); this.dirty = true;
   }
 
   private bone(k: string) {
@@ -334,7 +338,7 @@ export class Stage {
     const hit = key ? [...this.partMesh.values(), ...this.pieces].filter((m) => m.visible && (m.userData.key === key || m.userData.part === key)) : [];
     this.scene.updateMatrixWorld(true);
     if (hit.length) hit.forEach((m) => box.expandByObject(m));
-    else box.set(new THREE.Vector3(-0.42, 0, -0.2), new THREE.Vector3(0.42, H + 0.08, 0.2));
+    else box.set(new THREE.Vector3(-0.42, this.controls && this.canvas.isConnected ? -0.13 : 0, -0.2), new THREE.Vector3(0.42, H + 0.08, 0.2));
     const c = box.getCenter(new THREE.Vector3()), s = box.getSize(new THREE.Vector3());
     const v = Math.tan((this.cam.fov * Math.PI) / 360), d = Math.max(s.y / 2 / v, Math.max(s.x, s.z) / 2 / v / this.cam.aspect) * (hit.length ? 1.45 : 1.1) + s.z / 2;
     const dir = this.cam.position.clone().sub(this.controls.target).normalize();

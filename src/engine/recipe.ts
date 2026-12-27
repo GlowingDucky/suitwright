@@ -60,8 +60,8 @@ const unb64 = (s: string) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/
 export const encodeRecipe = (r: Recipe) => b64(deflateSync(strToU8(JSON.stringify(r)), { level: 9 }));
 export function decodeRecipe(code: string): Recipe | null {
   try {
-    const c = code.trim().replace(/^.*r-/s, '');
-    if (c.length > 8000) return null;
+    const c = /(?:^|#)r-([\w-]{8,8000})$/.exec(code.trim())?.[1];
+    if (!c) return null;
     return cleanRecipe(JSON.parse(strFromU8(inflateSync(unb64(c), { out: new Uint8Array(65536) }))));
   } catch { return null; }
 }

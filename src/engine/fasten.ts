@@ -31,7 +31,7 @@ export function shopping(rig: Rig, r: Recipe, cut: CutPart[], joint: JointId): S
   ];
   if (joints) {
     if (joint === 'magnet') out.push({ name: 'Neodymium magnets 6 × 3 mm', qty: String(joints * 2), why: 'Two per joint, plus a few spare.' });
-    if (joint === 'bolt') out.push({ name: 'M3 × 16 screws', qty: String(joints), why: 'One per joint.' }, { name: 'M3 heat-set inserts, 4.2 mm hole', qty: String(joints), why: 'Pressed in with a soldering iron.' });
+    if (joint === 'bolt') out.push({ name: 'M3 × 16 screws', qty: String(joints), why: 'One per joint.' }, { name: 'M3 heat-set inserts, for a 4.1 mm hole', qty: String(joints), why: 'Pressed in with a soldering iron.' });
     if (joint === 'key' || joint === 'pin') out.push({ name: joint === 'key' ? 'Printed bow-tie keys' : 'Printed 5 × 16 mm pins', qty: String(joints), why: 'Included in your download, on one plate.' });
     if (joint !== 'magnet') out.push({ name: 'Glue for the seams', qty: '1 set', why: 'Two-part epoxy, or thick CA glue with activator.' });
   }

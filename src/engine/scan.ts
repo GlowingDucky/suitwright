@@ -176,7 +176,7 @@ export function applyFit(b: Body, f: FitResult, src: 'photo' | 'scan'): Body {
 
 export function fitScan(b: Body, pos: ArrayLike<number>, idx: ArrayLike<number> | null): { body: Body; fit: FitResult; tris: Float32Array } {
   const { slice, notes, tris } = meshSlicer(pos, idx, b.m.height), fit = findLandmarks(slice, b.m.height);
-  if (!fit.m.chest || !fit.m.waist || !fit.m.hip) throw new Error('This does not look like a standing person. Use an A-pose scan without furniture or floor around it.');
+  if (!fit.m.chest || !fit.m.waist || !fit.m.hip || !fit.m.calf) throw new Error('This does not look like a standing person. Use an A-pose scan without furniture or floor around it.');
   fit.notes.unshift(...notes);
   const body = applyFit(b, fit, 'scan');
   return { body: { ...body, scan: shapeMap(slice, rigFor(body)) }, fit, tris };
@@ -224,11 +224,10 @@ export function fitPhotos(b: Body, front: Mask, side: Mask): { body: Body; fit: 
   return { body: applyFit(b, fit, 'photo'), fit };
 }
 
-/** Person = what changed since the empty-room photo, or what does not look like the edges of the picture. */
-export function maskFromPixels(px: Uint8ClampedArray, w: number, h: number, empty?: Uint8ClampedArray): Mask {
+/** Person = whatever does not look like the left and right edges of the picture. Used when the pose model is not available. */
+export function maskFromPixels(px: Uint8ClampedArray, w: number, h: number): Mask {
   const D = new Float32Array(w * h);
-  if (empty) for (let i = 0; i < D.length; i++) D[i] = Math.hypot(px[i * 4] - empty[i * 4], px[i * 4 + 1] - empty[i * 4 + 1], px[i * 4 + 2] - empty[i * 4 + 2]);
-  else {
+  {
     // Background palette from the left and right margins, per horizontal band, because floors and walls differ.
     const bands = 12, m = Math.max(3, Math.round(w * 0.07));
     for (let b = 0; b < bands; b++) {

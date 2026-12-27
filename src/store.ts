@@ -27,6 +27,8 @@ export interface State extends Persisted {
 }
 
 const KEY = 'suitwright.v1';
+/** The first body is called "Me" in lists and "you" in sentences. */
+export const whose = (b: Body) => (b.name === 'Me' ? 'you' : b.name || 'this body');
 export const uid = () => Math.random().toString(36).slice(2, 10);
 const first = SAMPLES[0];
 const DEFAULTS: Persisted = {
