@@ -40,13 +40,15 @@ export interface Recipe {
   point: number;
   wall: number;
   pad: number;
+  /** Chipped paint and dirt, 0 = fresh from the booth, 1 = years in the field. */
+  wear: number;
   parts: Partial<Record<PartId, PartCfg>>;
 }
 
 export const DEFAULT_RECIPE: Recipe = {
   v: 1, name: 'Untitled suit', style: 'vanguard',
   colors: { primary: '#e8b9a4', secondary: '#4a2f3f', trim: '#f2e6d0', glow: '#ffd98a', suit: '#2b2430' },
-  finish: 'satin', crest: 'none', bulk: 0.3, relief: 1, point: 0.4, wall: 3, pad: 9, parts: {},
+  finish: 'satin', crest: 'none', bulk: 0.3, relief: 1, point: 0.4, wall: 3, pad: 9, wear: 0.22, parts: {},
 };
 export const cfg = (r: Recipe, p: PartId): PartCfg => r.parts[p] ?? { on: p !== 'crest' || r.crest !== 'none' };
 export const isOn = (r: Recipe, p: PartId) => (p === 'crest' ? r.crest !== 'none' && isOnRaw(r, 'helm') : isOnRaw(r, p));
@@ -94,6 +96,6 @@ export function cleanRecipe(x: unknown): Recipe | null {
     finish: (['matte', 'satin', 'gloss', 'metal'] as const).find((f) => f === o.finish) ?? 'satin',
     crest: has(CRESTS, o.crest) ? o.crest : 'none',
     bulk: num(o.bulk, 0, 1, D.bulk), relief: num(o.relief, 0.4, 1.5, 1), point: num(o.point, 0, 1, 0.4),
-    wall: num(o.wall, 2, 6, 3), pad: num(o.pad, 4, 20, 9), parts,
+    wall: num(o.wall, 2, 6, 3), pad: num(o.pad, 4, 20, 9), wear: num(o.wear, 0, 1, D.wear), parts,
   };
 }

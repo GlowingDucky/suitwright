@@ -18,8 +18,9 @@ type Mk = keyof typeof M;
 const NOW = Date.UTC(2026, 11, 28), day = 864e5;
 const R = (name: string, style: StyleId, c: [string, string, string, string, string], finish: Finish, crest: CrestId, x: Partial<Recipe> = {}): Recipe => ({ ...DEFAULT_RECIPE, name, style, colors: { primary: c[0], secondary: c[1], trim: c[2], glow: c[3], suit: c[4] }, finish, crest, ...x });
 const off = (...p: PartId[]): Partial<Record<PartId, PartCfg>> => Object.fromEntries(p.map((k) => [k, { on: false }]));
+const WEAR: Record<string, number> = {'coral-courier': 0.18, 'saltglass-knight': 0.12, 'lantern-warden': 0.15, 'deep-rig-nine': 0.62, 'moth-regent': 0.1, 'orchard-guard': 0.35, 'night-ferry': 0.28, 'bramble': 0.5, 'tin-parade': 0.04, 'harbour-hauler': 0.55, 'glasshouse': 0.02, 'ember-march': 0.7};
 const D = (id: string, by: Mk, age: number, stats: [number, number, number], week: [number, number, number], tags: string[], story: string, recipe: Recipe, remixOf?: string): Design => ({
-  id, name: recipe.name, by: M[by].name, body: M[by], sharesBody: true, story, tags, recipe, created: new Date(NOW - age * day).toISOString(), likes: stats[0], remixes: stats[1], builds: stats[2], week: { likes: week[0], remixes: week[1], builds: week[2] }, remixOf, sample: true,
+  id, name: recipe.name, by: M[by].name, body: M[by], sharesBody: true, story, tags, recipe: { ...recipe, wear: WEAR[id] ?? recipe.wear }, created: new Date(NOW - age * day).toISOString(), likes: stats[0], remixes: stats[1], builds: stats[2], week: { likes: week[0], remixes: week[1], builds: week[2] }, remixOf, sample: true,
 });
 
 export const SAMPLES: Design[] = [

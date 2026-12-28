@@ -6,9 +6,9 @@ import { type PieceMesh, Stage, type Tag } from './stage';
 
 export interface StageProps {
   body: Body; recipe: Recipe | null; pose?: PoseId; explode?: number; pieces?: PieceMesh[] | null; tags?: Tag[]; selected?: string | null; onPick?: (key: string | null) => void;
-  spin?: number; ruler?: boolean; className?: string; label: string; measure?: MeasureKey | null; scan?: Float32Array | null; focus?: string | null; angle?: number; shift?: number; children?: ReactNode;
+  spin?: number; ruler?: boolean; className?: string; label: string; measure?: MeasureKey | null; scan?: Float32Array | null; focus?: string | null; angle?: number; shift?: number; /** Breathes instead of standing frozen. */ alive?: boolean; /** Plates fly in whenever this changes. */ entrance?: string; children?: ReactNode;
 }
-export const shapeOf = (r: Recipe | null) => r && JSON.stringify({ ...r, name: 0, colors: 0, finish: 0, parts: Object.fromEntries(Object.entries(r.parts).map(([k, c]) => [k, { ...c, tint: 0 }])) });
+export const shapeOf = (r: Recipe | null) => r && JSON.stringify({ ...r, name: 0, colors: 0, finish: 0, wear: 0, parts: Object.fromEntries(Object.entries(r.parts).map(([k, c]) => [k, { ...c, tint: 0 }])) });
 
 export const StageView = forwardRef<Stage | null, StageProps>(function StageView(p, ref) {
   const host = useRef<HTMLDivElement>(null), canvas = useRef<HTMLCanvasElement>(null), stage = useRef<Stage | null>(null), els = useRef(new Map<string, HTMLElement>());
@@ -38,7 +38,7 @@ export const StageView = forwardRef<Stage | null, StageProps>(function StageView
     return () => { cancelAnimationFrame(raf); clearTimeout(t); };
   }, [p.body, shape]);
   useEffect(() => { if (p.recipe) stage.current?.recolor(p.recipe); }, [p.recipe]);
-  useEffect(() => { stage.current?.setPose(p.pose ?? 'stand'); }, [p.pose]);
+  useEffect(() => { if (p.pose || !p.alive) stage.current?.setPose(p.pose ?? 'stand', first.current ? 0 : undefined); }, [p.pose]);
   useEffect(() => { stage.current?.setPieces(p.pieces ?? null); }, [p.pieces, p.body, shape]);
   useEffect(() => { stage.current?.setExplode(p.explode ?? 0); }, [p.explode]);
   useEffect(() => { stage.current?.select(p.selected ?? null); }, [p.selected, p.pieces, shape]);
@@ -46,6 +46,12 @@ export const StageView = forwardRef<Stage | null, StageProps>(function StageView
   useEffect(() => { stage.current?.setRuler(p.ruler ?? true); }, [p.ruler]);
   useEffect(() => { stage.current?.showMeasure(p.measure ?? null); }, [p.measure, p.body]);
   useEffect(() => { stage.current?.showScan(p.scan ?? null); }, [p.scan]);
+  const seen = useRef('');
+  useEffect(() => {
+    const st = stage.current; if (!st || p.entrance === undefined || seen.current === p.entrance) return;
+    seen.current = p.entrance; st.suitUp();
+  }, [p.entrance, shape]);
+  useEffect(() => { if (p.alive && !matchMedia('(prefers-reduced-motion: reduce)').matches) { const t = setTimeout(() => { if (!stage.current?.playing) stage.current?.play('idle'); }, 60); return () => clearTimeout(t); } }, [p.alive]);
   const f0 = useRef(true);
   useEffect(() => { if (f0.current) { f0.current = false; return; } stage.current?.frame(p.focus ?? null); }, [p.focus]);
   useEffect(() => { stage.current?.setTags(p.tags ?? [], els.current); }, [p.tags]);

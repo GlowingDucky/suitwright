@@ -264,7 +264,7 @@ export function openEdges(s: { idx: ArrayLike<number> }) {
   return n;
 }
 
-export interface DrawMesh { pos: Float32Array; nrm: Float32Array; groups: { start: number; count: number; zone: number }[] }
+export interface DrawMesh { pos: Float32Array; nrm: Float32Array; /** Above 0 on outside edges, where paint chips. Below 0 in corners, where dirt sits. */ edge: Float32Array; groups: { start: number; count: number; zone: number }[] }
 
 /** Unindexed triangles sorted by colour zone, smooth across gentle bends and hard across creases. */
 export function toDraw(s: Solid, crease = 34): DrawMesh {
@@ -283,7 +283,19 @@ export function toDraw(s: Solid, crease = 34): DrawMesh {
   for (let i = 0; i < nv; i++) cnt[i + 1] += cnt[i];
   const adj = new Uint32Array(idx.length), fill = cnt.slice();
   for (let i = 0; i < idx.length; i++) adj[fill[idx[i]]++] = (i / 3) | 0;
-  const cos = Math.cos((crease * Math.PI) / 180);
+  const curve = new Float32Array(nv);
+  for (let v = 0; v < nv; v++) {
+    let x = 0, y = 0, z = 0;
+    for (let r = cnt[v]; r < cnt[v + 1]; r++) { const f = adj[r] * 3; x += un[f]; y += un[f + 1]; z += un[f + 2]; }
+    const l = Math.hypot(x, y, z) || 1; let c = 0, n = 0;
+    for (let r = cnt[v]; r < cnt[v + 1]; r++) {
+      const f = adj[r] * 3; let dx = -3 * pos[v * 3], dy = -3 * pos[v * 3 + 1], dz = -3 * pos[v * 3 + 2];
+      for (let k = 0; k < 3; k++) { const q = idx[f + k] * 3; dx += pos[q]; dy += pos[q + 1]; dz += pos[q + 2]; }
+      const d = Math.hypot(dx, dy, dz) || 1; c -= (dx * x + dy * y + dz * z) / (d * l); n++;
+    }
+    curve[v] = n ? c / n : 0;
+  }
+  const cos = Math.cos((crease * Math.PI) / 180), oe = new Float32Array(nt * 3);
   const op = new Float32Array(nt * 9), on = new Float32Array(nt * 9), groups: DrawMesh['groups'] = [];
   let w = 0;
   for (let z = 0; z < ZONES.length; z++) {
@@ -300,13 +312,13 @@ export function toDraw(s: Solid, crease = 34): DrawMesh {
         }
         const l = Math.hypot(x, y, q) || 1;
         op[w] = pos[v * 3]; op[w + 1] = pos[v * 3 + 1]; op[w + 2] = pos[v * 3 + 2];
-        on[w] = x / l; on[w + 1] = y / l; on[w + 2] = q / l;
+        on[w] = x / l; on[w + 1] = y / l; on[w + 2] = q / l; oe[w / 3] = curve[v];
         w += 3;
       }
     }
     if (w / 3 > start) groups.push({ start, count: w / 3 - start, zone: z });
   }
-  return { pos: op, nrm: on, groups };
+  return { pos: op, nrm: on, edge: oe, groups };
 }
 
 export const facing = (n: V3, d: V3) => dot(n, d);

@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import type { PoseId } from '../engine/body';
 import { ask } from '../engine/client';
 import { JOINTS, type JointId } from '../engine/cut';
@@ -12,9 +12,10 @@ import { compareFit } from '../engine/refit';
 import { rigFor } from '../engine/body';
 import { cm, tall, useApp, whose } from '../store';
 import { shapeOf, StageView } from '../three/StageView';
-import type { Tag } from '../three/stage';
+import type { Stage, Tag } from '../three/stage';
 import { Busy, Icon, Rule, Seg } from './bits';
 import { FitTable } from './Fit';
+import { Moves } from './Moves';
 import { go } from './route';
 import { ShareDialog } from './Share';
 import { pieceMesh, useCutting } from './useCut';
@@ -24,7 +25,7 @@ export type TabId = keyof typeof TABS;
 const partOf = (key: string | null): PartId | null => (key ? (PART_IDS.find((p) => key === p || key === p + 'L' || key === p + 'R') ?? null) : null);
 
 export function Studio({ tab }: { tab: TabId }) {
-  const app = useApp(), { recipe, origin, units } = app, body = useApp((s) => s.body()), [sel, setSel] = useState<PartId | null>(null), [pose, setPose] = useState<PoseId>('stand'), [explode, setExplode] = useState(0), [share, setShare] = useState(false), [one, setOne] = useState<string | null>(null);
+  const app = useApp(), { recipe, origin, units } = app, body = useApp((s) => s.body()), [sel, setSel] = useState<PartId | null>(null), [pose, setPose] = useState<PoseId>('stand'), [explode, setExplode] = useState(0), [share, setShare] = useState(false), [one, setOne] = useState<string | null>(null), stage = useRef<Stage | null>(null);
   const cutting = tab === 'cut';
   useEffect(() => { setPose(tab === 'move' ? 'sit' : 'stand'); setExplode(cutting ? 0.55 : 0); setOne(null); if (tab === 'move' || cutting) setSel(null); }, [tab]);
   useEffect(() => { const k = (e: KeyboardEvent) => { if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 'z' || /INPUT|TEXTAREA/.test((e.target as HTMLElement).tagName) && (e.target as HTMLInputElement).type !== 'range') return; e.preventDefault(); e.shiftKey ? app.redo() : app.undo(); }; addEventListener('keydown', k); return () => removeEventListener('keydown', k); }, []);
@@ -32,7 +33,7 @@ export function Studio({ tab }: { tab: TabId }) {
   return (
     <section className="split studio">
       {cutting ? <CutStage pose={pose} explode={explode} one={one} setOne={setOne}>{bar()}</CutStage>
-        : <StageView body={body} recipe={recipe} pose={pose} explode={explode} selected={sel} onPick={(k) => { const p = partOf(k); setSel(p === sel ? null : p); }} label={`${recipe.name} on ${body.name}`} focus={back ? 'back' : null}>{bar()}</StageView>}
+        : <StageView ref={stage} body={body} recipe={recipe} pose={pose} explode={explode} selected={sel} onPick={(k) => { const p = partOf(k); setSel(p === sel ? null : p); }} label={`${recipe.name} on ${body.name}`} focus={back ? 'back' : null}>{bar()}</StageView>}
       <div className="panel">
         <header className="suit-head">
           <input id="suit-name" aria-label="Suit name" value={recipe.name} maxLength={60} onChange={(e) => app.edit({ name: e.target.value }, 'name')} />
@@ -52,7 +53,7 @@ export function Studio({ tab }: { tab: TabId }) {
       {share && <ShareDialog own recipe={recipe} body={body} by={app.maker} close={() => setShare(false)} />}
     </section>
   );
-  function bar() { return <div className="stage-bar"><Seg label="Pose" value={pose} options={[['stand', 'Stand'], ['hero', 'Pose'], ['reach', 'Reach'], ['drink', 'Drink'], ['sit', 'Sit'], ['stride', 'Walk']]} onChange={setPose} /><label className="mini">Take apart<input id="explode" type="range" min={0} max={1} step={0.01} value={explode} onChange={(e) => setExplode(+e.target.value)} /></label></div>; }
+  function bar() { return <div className="stage-bar"><Seg label="Pose" value={pose} options={[['stand', 'Stand'], ['hero', 'Pose'], ['reach', 'Reach'], ['drink', 'Drink'], ['sit', 'Sit'], ['stride', 'Walk']]} onChange={(p) => { if (p === pose) stage.current?.setPose(p); setPose(p); }} />{!cutting && <Moves stage={stage} name={recipe.name} />}<label className="mini">Take apart<input id="explode" type="range" min={0} max={1} step={0.01} value={explode} onChange={(e) => setExplode(+e.target.value)} /></label></div>; }
 }
 
 const GROUPS = ['Head', 'Torso', 'Arms', 'Legs'] as const;
@@ -76,6 +77,7 @@ function Shape({ sel, setSel }: { sel: PartId | null; setSel: (p: PartId | null)
         <Rule label="Depth of detail" min={40} max={150} value={Math.round(r.relief * 100)} show={`${Math.round(r.relief * 100)}%`} onChange={(v) => edit({ relief: v / 100 }, 'relief')} />
         <Rule label="Edges" min={0} max={100} value={Math.round(r.point * 100)} show={r.point < 0.25 ? 'Straight' : r.point < 0.7 ? 'Shaped' : 'Pointed'} onChange={(v) => edit({ point: v / 100 }, 'point')} />
         <Rule label="Wall thickness" min={20} max={60} step={2} major={5} value={Math.round(r.wall * 10)} show={`${r.wall.toFixed(1)} mm`} onChange={(v) => edit({ wall: v / 10 }, 'wall')} note={r.wall < 2.6 ? 'Light, but it cracks when you drop it. Use PETG.' : r.wall > 4 ? 'Strong and heavy. Fine for a chest plate, tiring on arms.' : undefined} /></>}
+      {!sel && <Rule label="Wear and tear" min={0} max={100} value={Math.round(r.wear * 100)} show={r.wear < 0.06 ? 'Factory fresh' : r.wear < 0.35 ? 'Used' : r.wear < 0.7 ? 'Battle-worn' : 'Wrecked'} onChange={(v) => edit({ wear: v / 100 }, 'wear')} note="Only paint, the printed shape stays the same. Your build guide explains how to do it by hand." />}
       <h2>Pieces</h2><PartPicker sel={sel} setSel={setSel} toggles />
     </>
   );

@@ -16,10 +16,10 @@ export const PARTS: Record<PartId, PartDef> = {
   helm: { id: 'helm', label: 'Helmet', code: 'HE', bone: 'head', lr: false, group: 'Head', worn: 'Foam pads at brow, crown and nape. Pull it on from above.' },
   visor: { id: 'visor', label: 'Visor', code: 'VI', bone: 'head', lr: false, group: 'Head', worn: 'Sits behind the helmet opening on four M3 screws or hot glue. Print in clear PETG or cut from tinted sheet.' },
   crest: { id: 'crest', label: 'Crest', code: 'CR', bone: 'head', lr: false, group: 'Head', worn: 'Glued to the helmet. Use magnets if you travel with it.' },
-  gorget: { id: 'gorget', label: 'Collar', code: 'GO', bone: 'torso', lr: false, group: 'Torso', worn: 'Opens at the back with one strap. Goes on before the chest plate.', straps: { n: 1, width: 25, fixed: 160, what: 'closes the collar at the nape' } },
-  chest: { id: 'chest', label: 'Chest plate', code: 'CH', bone: 'torso', lr: false, group: 'Torso', worn: 'Hangs from two shoulder straps shared with the back plate, and closes at the ribs with two side straps.', straps: { n: 4, width: 40, fixed: 220, what: 'two over the shoulders, two at the ribs' } },
-  back: { id: 'back', label: 'Back plate', code: 'BA', bone: 'torso', lr: false, group: 'Torso', worn: 'Shares its straps with the chest plate.' },
-  abdomen: { id: 'abdomen', label: 'Abdomen', code: 'AB', bone: 'torso', lr: false, group: 'Torso', worn: 'Hangs inside the chest plate on elastic, so you can still bend. One strap around the back.', straps: { n: 1, width: 40, girth: ['torso', (r) => 0.46 * r.torsoLen], what: 'around the lower back' } },
+  gorget: { id: 'gorget', label: 'Collar', code: 'GO', bone: 'chest', lr: false, group: 'Torso', worn: 'Opens at the back with one strap. Goes on before the chest plate.', straps: { n: 1, width: 25, fixed: 160, what: 'closes the collar at the nape' } },
+  chest: { id: 'chest', label: 'Chest plate', code: 'CH', bone: 'chest', lr: false, group: 'Torso', worn: 'Hangs from two shoulder straps shared with the back plate, and closes at the ribs with two side straps.', straps: { n: 4, width: 40, fixed: 220, what: 'two over the shoulders, two at the ribs' } },
+  back: { id: 'back', label: 'Back plate', code: 'BA', bone: 'chest', lr: false, group: 'Torso', worn: 'Shares its straps with the chest plate.' },
+  abdomen: { id: 'abdomen', label: 'Abdomen', code: 'AB', bone: 'waist', lr: false, group: 'Torso', worn: 'Hangs inside the chest plate on elastic, so you can still bend. One strap around the back.', straps: { n: 1, width: 40, girth: ['torso', (r) => 0.46 * r.torsoLen], what: 'around the lower back' } },
   belt: { id: 'belt', label: 'Belt', code: 'BE', bone: 'torso', lr: false, group: 'Torso', worn: 'Threads onto a 40 mm webbing belt that closes at the back. Carries the hip plates.', straps: { n: 1, width: 40, girth: ['torso', (r) => 0.2 * r.torsoLen], what: 'full waist belt' } },
   pauldron: { id: 'pauldron', label: 'Shoulder', code: 'SH', bone: 'clav', lr: true, group: 'Arms', worn: 'Snaps to the chest shoulder strap, with an elastic loop around the arm.', straps: { n: 1, width: 25, girth: ['arm', (r) => -0.4 * r.joint.upperArm], what: 'elastic arm loop' } },
   upperarm: { id: 'upperarm', label: 'Upper arm', code: 'UA', bone: 'arm', lr: true, group: 'Arms', worn: 'One elastic strap around the inside of the arm. Hangs from the shoulder piece so it cannot slide.', straps: { n: 1, width: 25, girth: ['arm', (r) => -0.6 * r.joint.upperArm], what: 'around the inside of the arm' } },
@@ -327,7 +327,7 @@ export function specFor(rig: Rig, r: Recipe, id: PartId): PatchSpec {
       return out(surf, (s, t) => pad * 0.75 + (3 + 8 * B) * smooth((t - 0.5) / 0.5) * (1 - 0.7 * crook(s, 0.19)) + 3 * smooth((0.2 - t) / 0.2) + B * 5 * bump(s, t), (W, H) => [...limb(c, true), ...slots(W, H, [0.2, 0.78])]);
     }
     case 'hand': {
-      const hl = -seg.hand.y0, surf = tube(c, { seg: seg.hand, y0: -0.6 * hl, y1: -0.02 * hl, mid: 90, span: 168, low: (s) => -pk(s, 0.4) });
+      const hl = rig.body.m.height * 0.104, surf = tube(c, { seg: seg.hand, y0: -0.6 * hl, y1: -0.02 * hl, mid: 90, span: 168, low: (s) => -pk(s, 0.4) });
       return out(surf, (_, t) => 5 + 3 * t, () => [...cap(c, false)]);
     }
     case 'tasset': {

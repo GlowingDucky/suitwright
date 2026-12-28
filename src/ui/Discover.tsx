@@ -6,8 +6,10 @@ import { type Frame, reestimate } from '../engine/measures';
 import { PARTS } from '../engine/parts';
 import { STYLES, type StyleId } from '../engine/recipe';
 import { cm, tall, useApp } from '../store';
+import type { Stage } from '../three/stage';
 import { StageView } from '../three/StageView';
 import { Icon, Rule, Seg, Tape } from './bits';
+import { Moves } from './Moves';
 import { go } from './route';
 import { useDesigns, usePicture } from './useData';
 
@@ -34,12 +36,13 @@ export function Card({ d }: { d: Design }) {
 const FRAMES: Record<Frame, string> = { broad: 'Broad shoulders', even: 'Even', curved: 'Fuller hips' };
 
 function Hero({ picks }: { picks: Design[] }) {
-  const { setBody, open, units } = useApp(), body = useApp((s) => s.body()), [i, setI] = useState(0), d = picks[i] ?? picks[0], [spin, setSpin] = useState(0.7);
+  const { setBody, open, units } = useApp(), body = useApp((s) => s.body()), [i, setI] = useState(0), d = picks[i] ?? picks[0], [spin, setSpin] = useState(0.7), stage = useRef<Stage | null>(null);
   const rows = useMemo(() => compareFit(d.body, body, d.recipe), [d, body]), chest = rows.find((r) => r.id === 'chest')!, leg = rows.find((r) => r.id === 'shin') ?? rows[rows.length - 1], bad = rows.filter((r) => r.verdict !== 'fine').length;
   return (
     <section className="hero">
-      <StageView className="hero-stage" body={body} recipe={d.recipe} pose="hero" spin={spin} label={`${d.name} fitted to your height`} angle={20} shift={0.17}>
+      <StageView ref={stage} className="hero-stage" body={body} recipe={d.recipe} alive entrance={d.id} spin={spin} label={`${d.name} fitted to your height`} angle={20} shift={0.17}>
         <div className="hero-picks" role="group" aria-label="Try another suit">{picks.map((p, k) => <HeroPick key={p.id} d={p} on={k === i} pick={() => { setI(k); setSpin(0.7); }} />)}</div>
+        <div className="hero-moves"><Moves stage={stage} name={d.name} onPlay={() => setSpin(0)} /></div>
       </StageView>
       <div className="hero-copy">
         <h1>Armour made to your measurements</h1>

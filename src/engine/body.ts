@@ -1,5 +1,5 @@
 import type { Body } from './measures';
-import { type M4, type V3, clamp, lerp, mmul, rad, rotX, rotY, rotZ, trans } from './vec';
+import { type M4, type V3, add, apply, applyDir, clamp, cross, dot, len, lerp, mmul, mul, norm, rad, rigidInv, rotX, rotY, rotZ, sub, trans } from './vec';
 
 /**
  * The body is a set of segments. Each one is a stack of rings around a local vertical axis, in the
@@ -7,7 +7,7 @@ import { type M4, type V3, clamp, lerp, mmul, rad, rotX, rotY, rotZ, trans } fro
  * Only the left arm and leg exist; the right side is a mirror image.
  */
 export type SegId = 'torso' | 'head' | 'helm' | 'arm' | 'fore' | 'hand' | 'thigh' | 'shin' | 'foot';
-export type Bone = 'torso' | 'head' | 'clav' | 'arm' | 'elbow' | 'fore' | 'hand' | 'thigh' | 'tasset' | 'knee' | 'shin' | 'foot';
+export type Bone = 'torso' | 'waist' | 'chest' | 'head' | 'clav' | 'arm' | 'elbow' | 'fore' | 'hand' | 'thigh' | 'tasset' | 'knee' | 'shin' | 'foot';
 export type Side = 'C' | 'L' | 'R';
 
 interface Ring { y: number; a: number; bf: number; bb: number; n: number; cx: number; cz: number }
@@ -175,8 +175,7 @@ function buildRig(b: Body): Rig {
   const hw = H * 0.0235, hl = H * 0.104;
   const hand = new Segment([
     R(4, { a: wr * 0.82, bf: wr * 1.16, bb: wr * 1.16, n: 2 }), R(-0.12 * hl, { a: 17, bf: hw * 0.85, bb: hw * 0.85, n: 2.2 }),
-    R(-0.36 * hl, { a: 17, bf: hw * 1.1, bb: hw, n: 2.6 }, 2), R(-0.55 * hl, { a: 15, bf: hw, bb: hw * 0.98, n: 2.8 }),
-    R(-0.82 * hl, { a: 11, bf: hw * 0.82, bb: hw * 0.85, n: 2.8 }), R(-hl, { a: 6, bf: hw * 0.5, bb: hw * 0.5, n: 2.4 }),
+    R(-0.36 * hl, { a: 16, bf: hw * 1.04, bb: hw, n: 2.6 }, 1), R(-0.5 * hl, { a: 13, bf: hw * 0.98, bb: hw * 0.96, n: 2.8 }), R(-0.55 * hl, { a: 8, bf: hw * 0.86, bb: hw * 0.84, n: 2.6 }),
   ]);
 
   const th = m.thigh / TAU, kr = m.kneeG / TAU, ca = m.calf / TAU, an = m.ankle / TAU;
@@ -209,56 +208,128 @@ function buildRig(b: Body): Rig {
 }
 
 /** Joint angles in degrees. */
-export interface Limb { raise: number; fwd: number; twist: number; elbow: number; hipFlex: number; hipOut: number; knee: number }
-export interface Pose { L: Limb; R: Limb; yaw: number; nod: number; lean: number; drop: number }
-const REST: Limb = { raise: 17, fwd: 0, twist: 0, elbow: 10, hipFlex: 0, hipOut: 4, knee: 2 };
-export const restPose = (): Pose => ({ L: { ...REST }, R: { ...REST }, yaw: 0, nod: 0, lean: 0, drop: 0 });
-const P = (L: Partial<Limb>, Rr: Partial<Limb> = L, x: Partial<Omit<Pose, 'L' | 'R'>> = {}): Pose => ({ ...restPose(), ...x, L: { ...REST, ...L }, R: { ...REST, ...Rr } });
+export interface Limb { raise: number; fwd: number; twist: number; elbow: number; hipFlex: number; hipOut: number; knee: number; shrug: number; wrist: number; grip: number }
+/** Where the ball of the foot stands, in mm, and how the foot is turned. `heel` lifts the heel. */
+export interface Foot { x: number; y: number; z: number; yaw: number; heel: number }
+export interface Pose {
+  L: Limb; R: Limb; yaw: number; nod: number; tilt: number; lean: number; drop: number;
+  /** Spine: forward bend, sideways bend and twist between hips and chest. */
+  bend: number; side: number; turn: number;
+  /** Hips: shift in mm, spin around the vertical and sideways roll. */
+  x: number; y: number; z: number; spin: number; roll: number;
+  /** When set, the legs reach for these spots instead of using hip and knee angles. */
+  feet?: { L: Foot; R: Foot };
+}
+const REST: Limb = { raise: 17, fwd: 0, twist: 0, elbow: 10, hipFlex: 0, hipOut: 4, knee: 2, shrug: 0, wrist: 0, grip: 0.22 };
+const FLAT = { yaw: 0, nod: 0, tilt: 0, lean: 0, drop: 0, bend: 0, side: 0, turn: 0, x: 0, y: 0, z: 0, spin: 0, roll: 0 };
+export const restPose = (): Pose => ({ ...FLAT, L: { ...REST }, R: { ...REST } });
+export const makePose = (L: Partial<Limb>, Rr: Partial<Limb> = L, x: Partial<Omit<Pose, 'L' | 'R'>> = {}): Pose => ({ ...restPose(), ...x, L: { ...REST, ...L }, R: { ...REST, ...Rr } });
+const P = makePose;
 export const POSES = {
   stand: P({}),
-  hero: P({ raise: 22, elbow: 18, hipOut: 8, twist: 6 }, { raise: 30, elbow: 72, hipOut: 9, twist: -52 }, { yaw: 14, nod: -3 }),
-  reach: P({ raise: 118, elbow: 14 }, { raise: 24, elbow: 20 }, { nod: -10 }),
-  drink: P({ raise: 12 }, { raise: 24, fwd: 42, elbow: 118 }, {}),
+  hero: P({ raise: 24, elbow: 22, hipOut: 8, twist: 8, grip: 0.55 }, { raise: 30, elbow: 72, hipOut: 9, twist: -52, grip: 0.9 }, { yaw: 16, nod: -3, turn: 7, side: -2 }),
+  reach: P({ raise: 118, elbow: 14, grip: 0 }, { raise: 24, elbow: 20 }, { nod: -10, side: -5 }),
+  drink: P({ raise: 12 }, { raise: 24, fwd: 42, elbow: 118, grip: 0.7 }, {}),
   sit: P({ hipFlex: 88, knee: 88, elbow: 38, fwd: 14 }, undefined, { drop: 1 }),
-  stride: P({ hipFlex: 28, knee: 18, fwd: -22, elbow: 24 }, { hipFlex: -14, knee: 22, fwd: 26, elbow: 34 }, {}),
+  stride: P({ hipFlex: 28, knee: 18, fwd: -22, elbow: 24, grip: 0.7 }, { hipFlex: -14, knee: 22, fwd: 26, elbow: 34, grip: 0.7 }, { turn: -8 }),
 } satisfies Record<string, Pose>;
 export type PoseId = keyof typeof POSES;
 
 export type BoneKey = `${Bone}${'' | 'L' | 'R'}`;
 const MIR: M4 = [-1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
+export const BEND_U = 0.47;
+const about = (p: V3, r: M4) => mmul(trans(p), mmul(r, trans([-p[0], -p[1], -p[2]])));
 
 /** World matrix per bone. Right-side bones already include the mirror, so they carry mirrored geometry. */
 export function solvePose(rig: Rig, pose: Pose): Record<string, M4> {
-  const j = rig.joint, out: Record<string, M4> = {};
-  const drop = pose.drop * (j.thigh * 0.97);
-  const root = mmul(trans([0, rig.body.m.inseam - drop, 0]), rotX(rad(pose.lean)));
+  const j = rig.joint, out: Record<string, M4> = {}, drop = pose.drop * (j.thigh * 0.97);
+  const root = mmul(trans([pose.x, rig.body.m.inseam - drop + pose.y, pose.z]), mmul(rotY(rad(pose.spin)), mmul(rotZ(rad(pose.roll)), rotX(rad(pose.lean)))));
   out.torso = root;
-  out.head = mmul(root, mmul(trans(j.head), mmul(rotY(rad(pose.yaw)), rotX(rad(pose.nod)))));
-  const side = (l: Limb) => {
-    const o: Record<string, M4> = {};
-    const s = trans(j.shoulder);
+  // The spine bends in two places, so the abdomen plate moves half as far as the chest.
+  const half = mmul(rotY(rad(pose.turn / 2)), mmul(rotZ(rad(pose.side / 2)), rotX(rad(pose.bend / 2))));
+  out.waist = mmul(root, about([0, 0.34 * rig.torsoLen, 0], half));
+  const chest = (out.chest = mmul(out.waist, about([0, 0.55 * rig.torsoLen, 0], half)));
+  out.head = mmul(chest, mmul(trans(j.head), mmul(rotY(rad(pose.yaw)), mmul(rotZ(rad(pose.tilt)), rotX(rad(pose.nod))))));
+  const arm = (l: Limb) => {
+    const o: Record<string, M4> = {}, s = trans([j.shoulder[0], j.shoulder[1] + l.shrug, j.shoulder[2]]);
     const armR = mmul(mmul(rotX(rad(-l.fwd)), rotZ(rad(l.raise))), rotY(rad(l.twist)));
     o.clav = mmul(s, mmul(rotX(rad(-l.fwd * 0.45)), rotZ(rad(Math.max(0, l.raise - 10) * 0.55))));
     o.arm = mmul(s, armR);
     const e = mmul(o.arm, trans([0, -j.upperArm, 0]));
     o.elbow = mmul(e, rotX(rad(-l.elbow / 2)));
     o.fore = mmul(e, rotX(rad(-l.elbow)));
-    o.hand = mmul(o.fore, trans([0, -j.foreArm, 0]));
+    o.hand = mmul(mmul(o.fore, trans([0, -j.foreArm, 0])), rotZ(rad(-l.wrist)));
+    return o;
+  };
+  const leg = (l: Limb) => {
+    const o: Record<string, M4> = {};
     o.thigh = mmul(trans(j.hip), mmul(rotX(rad(-l.hipFlex)), rotZ(rad(l.hipOut))));
-    // Hip plates hang from the belt, so they swing around its lower edge and not around the hip joint.
-    const h: V3 = [0, 66, 62], g = Math.max(-12, l.hipFlex * 0.86);
-    o.tasset = mmul(trans(j.hip), mmul(trans(h), mmul(rotX(rad(-g)), mmul(trans([-h[0], -h[1], -h[2]]), rotZ(rad(l.hipOut))))));
+    o.tasset = mmul(trans(j.hip), hang(l.hipFlex, l.hipOut));
     const k = mmul(o.thigh, trans([0, -j.thigh, 0]));
     o.knee = mmul(k, rotX(rad(l.knee / 2)));
     o.shin = mmul(k, rotX(rad(l.knee)));
     o.foot = mmul(mmul(o.shin, trans([0, -j.shin, 0])), mmul(rotX(rad(l.hipFlex - l.knee)), mmul(rotZ(rad(-l.hipOut)), rotX(-Math.PI / 2))));
     return o;
   };
-  const Lm = side(pose.L), Rm = side(pose.R);
-  for (const k in Lm) {
-    out[k + 'L'] = mmul(root, Lm[k]);
-    out[k + 'R'] = mmul(root, mmul(mmul(MIR, Rm[k]), MIR));
-  }
+  const La = arm(pose.L), Ra = arm(pose.R);
+  for (const k in La) { out[k + 'L'] = mmul(chest, La[k]); out[k + 'R'] = mmul(chest, mmul(mmul(MIR, Ra[k]), MIR)); }
+  if (pose.feet) { for (const [k, side] of [['L', 1], ['R', -1]] as const) { const o = reachFoot(rig, root, pose.feet[k], side); for (const b in o) out[b + k] = o[b]; } }
+  else { const Ll = leg(pose.L), Rl = leg(pose.R); for (const k in Ll) { out[k + 'L'] = mmul(root, Ll[k]); out[k + 'R'] = mmul(root, mmul(mmul(MIR, Rl[k]), MIR)); } }
+  return out;
+}
+
+/** Hip plates hang from the belt, so they swing around its lower edge and not around the hip joint. */
+function hang(flex: number, hipOut: number): M4 {
+  const h: V3 = [0, 66, 62], g = Math.min(100, Math.max(-12, flex * 0.86));
+  return mmul(trans(h), mmul(rotX(rad(-g)), mmul(trans([-h[0], -h[1], -h[2]]), rotZ(rad(hipOut)))));
+}
+
+const BALL = 0.46;
+/** Two-bone reach: puts the ball of the foot on its mark and lets the knee find its own way, forwards. */
+function reachFoot(rig: Rig, root: M4, f: Foot, side: 1 | -1): Record<string, M4> {
+  const j = rig.joint, L1 = j.thigh, L2 = j.shin, H = apply(root, [j.hip[0] * side, j.hip[1], j.hip[2]]);
+  const footW = mmul(trans([f.x, f.y, f.z]), mmul(rotY(rad(f.yaw)), mmul(rotX(rad(f.heel)), trans([0, j.ankleY, -BALL * rig.body.m.foot])))), A: V3 = [footW[12], footW[13], footW[14]];
+  const v = sub(A, H), far = len(v), d = clamp(far, Math.abs(L1 - L2) + 30, L1 + L2 - 0.6), u = mul(v, 1 / far);
+  const fwd = norm(add(applyDir(root, [0.12 * side, 0, 1]), mul([Math.sin(rad(f.yaw)), 0, Math.cos(rad(f.yaw))], 1.2))), pn = norm(sub(fwd, mul(u, dot(fwd, u))));
+  const a = Math.acos(clamp((L1 * L1 + d * d - L2 * L2) / (2 * L1 * d), -1, 1)), k = add(mul(u, Math.cos(a)), mul(pn, Math.sin(a))), Y = mul(k, -1), Z = norm(sub(mul(pn, Math.cos(a)), mul(u, Math.sin(a)))), X = cross(Y, Z);
+  const knee = Math.PI - Math.acos(clamp((L1 * L1 + L2 * L2 - d * d) / (2 * L1 * L2), -1, 1));
+  const o: Record<string, M4> = {};
+  o.thigh = [...X, 0, ...Y, 0, ...Z, 0, ...H, 1];
+  const kb = mmul(o.thigh, trans([0, -L1, 0]));
+  o.knee = mmul(kb, rotX(knee / 2)); o.shin = mmul(kb, rotX(knee));
+  const an = mmul(o.shin, trans([0, -L2, 0]));
+  o.foot = mmul(mmul(trans([an[12], an[13], an[14]]), mmul(rotY(rad(f.yaw)), rotX(rad(f.heel)))), rotX(-Math.PI / 2));
+  const kl = applyDir(rigidInv(root), k), flex = (Math.atan2(kl[2], -kl[1]) * 180) / Math.PI, outA = (Math.asin(clamp(kl[0] * side, -1, 1)) * 180) / Math.PI;
+  const t = mmul(trans(j.hip), hang(flex, clamp(outA, -8, 30)));
+  o.tasset = mmul(root, side > 0 ? t : mmul(mmul(MIR, t), MIR));
+  return o;
+}
+
+/** The same stance written as foot marks, so poses and moves can blend without the feet skating. */
+export function planted(rig: Rig, p: Pose): Pose {
+  if (p.feet) return p;
+  const M = solvePose(rig, p), F = rig.body.m.foot;
+  const mark = (k: 'L' | 'R'): Foot => { const m = M['foot' + k], b = apply(m, [0, -BALL * F, -rig.joint.ankleY]), d = applyDir(m, [0, -1, 0]); return { x: b[0], y: b[1], z: b[2], yaw: (Math.atan2(d[0], d[2]) * 180) / Math.PI, heel: (-Math.asin(clamp(d[1], -1, 1)) * 180) / Math.PI }; };
+  return { ...p, feet: { L: mark('L'), R: mark('R') } };
+}
+
+export function mixPose(a: Pose, b: Pose, t: number): Pose {
+  const m = <T extends object>(p: T, q: T): T => { const o: any = {}; for (const k in p) if (k !== 'L' && k !== 'R' && k !== 'feet') o[k] = lerp((p as any)[k], (q as any)[k], t); return o; };
+  const o = m(a, b); o.L = m(a.L, b.L); o.R = m(a.R, b.R);
+  if (a.feet && b.feet) o.feet = { L: m(a.feet.L, b.feet.L), R: m(a.feet.R, b.feet.R) };
+  return o;
+}
+
+/** Finger bones of the left hand in hand coordinates: matrices for a unit capsule, plus thickness and length. */
+export function fingers(rig: Rig, grip: number): { m: M4; r: number; l: number }[] {
+  const H = rig.body.m.height, hl = H * 0.104, w = H * 0.0235, out: { m: M4; r: number; l: number }[] = [];
+  const F: [number, number, number][] = [[0.72, 0.041, 0], [0.25, 0.0455, 2], [-0.24, 0.0425, 1], [-0.7, 0.034, -5]];
+  F.forEach(([z, L, dy], i) => {
+    let m = mmul(trans([0, -0.5 * hl - dy, z * w]), rotX(rad((0.5 - i / 3) * -9 * (1 - grip))));
+    [0.46, 0.31, 0.25].forEach((k, n) => { const l = k * L * H, r = H * (0.0051 - n * 0.0006) * (i === 3 ? 0.86 : 1); m = mmul(m, rotZ(rad(-(n ? 88 : 74) * grip - 5))); out.push({ m, r, l }); m = mmul(m, trans([0, -l, 0])); });
+  });
+  let t = mmul(trans([-4, -0.2 * hl, w * 0.95]), mmul(rotX(rad(-46 + grip * 22)), rotZ(rad(-18 - grip * 48))));
+  [0.024, 0.02].forEach((k, n) => { const l = k * H; out.push({ m: t, r: H * (0.0058 - n * 0.0008), l }); t = mmul(mmul(t, trans([0, -l, 0])), rotZ(rad(-14 - grip * 34))); });
   return out;
 }
 
