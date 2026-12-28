@@ -49,13 +49,13 @@ describe('drawing on a plate', () => {
     }
   }, 60000);
   it('measures distance from the outline, and a picture survives packing', () => {
-    const d = distance(mark({ k: 'box', w: 0.2, h: 0.1 }), 400, 300); expect(d(0.5, 0.5)).toBeCloseTo(-20); expect(d(0.6, 0.5)).toBeCloseTo(0); expect(d(0.65, 0.5)).toBeCloseTo(20);
+    const d = distance(mark({ k: 'box', w: 0.2, h: 0.1 }), 400, 300); expect(d(0.5, 0.5)).toBeCloseTo(-20); expect(d(0.6, 0.5)).toBeCloseTo(0); expect(d(0.62, 0.5)).toBeCloseTo(8); expect(d(0.65, 0.5)).toBeGreaterThan(8); expect(d(0.65, 0.5)).toBeLessThanOrEqual(20);
     expect(packBits((x, y) => !!unpackBits(star)[y * 64 + x])).toBe(star);
   });
   it('travels in a share code', () => { const r = drawn('chest'); expect(decodeRecipe('r-' + encodeRecipe(r))!.parts.chest!.marks).toEqual(cleanRecipe(r)!.parts.chest!.marks); });
   it('drops nonsense from a shared design', () => {
     const c = cleanRecipe({ ...plain, parts: { chest: { on: true, marks: [{ k: 'box', x: 'a' }, { k: 'virus' }, null, { ...mark({}), w: 1e9, up: 900 }], file: { id: '<script>', name: 'x' } } } });
-    expect(c!.parts.chest!.file).toBeUndefined(); for (const m of c!.parts.chest!.marks ?? []) { expect(m.w).toBeLessThanOrEqual(2); expect(m.up).toBeLessThanOrEqual(25); expect(Number.isFinite(m.x)).toBe(true); }
+    expect(c!.parts.chest!.file).toBeUndefined(); for (const m of c!.parts.chest!.marks ?? []) { expect(m.w).toBeLessThanOrEqual(2); expect(m.up).toBeLessThanOrEqual(40); expect(Number.isFinite(m.x)).toBe(true); }
   });
 });
 

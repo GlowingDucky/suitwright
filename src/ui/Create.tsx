@@ -8,6 +8,7 @@ import { keepRaw, seat, sortOut, takeFile, useFiles } from '../files';
 import { tall, useApp } from '../store';
 import type { Stage } from '../three/stage';
 import { shapeOf, StageView } from '../three/StageView';
+import { Prompt } from './Ai';
 import { Busy, Check, Dialog, Icon, Rule, Seg } from './bits';
 import { Moves } from './Moves';
 import { go } from './route';
@@ -47,8 +48,10 @@ export function Create() {
   ];
   return (
     <div className="create">
-      <section className="wrap"><h1>Make your own</h1><p className="lead">Three ways in. They mix: a helmet from a file, your own chest plate and shins from the community can be one suit.</p>
-        <div className="routes">{R.map(([id, h, t, a, f]) => <article key={id}><div className="route-pic">{pic(id) && <img src={pic(id)} alt="" />}</div><h2>{h}</h2><p>{t}</p><button className={`btn ${id === 'files' ? 'main' : ''}`} onClick={f}>{a}</button></article>)}</div></section>
+      <section className="wrap"><h1>Make your own</h1>
+        <div className="ai-row"><div><h2>Describe it, or show a picture</h2><p>AI lays out every plate, draws the details and picks the colours while you watch. The result is real armour on your body: you can redraw it, cut it and print it.</p><Prompt onStart={() => go('create-ai')} /></div><div className="ai-pic">{pic('ai') && <img src={pic('ai')} alt="Example suit for the words lighthouse keeper in a storm" />}</div></div>
+        <h2 className="or">Or build it yourself</h2><p className="lead">These mix: a helmet from a file, your own chest plate and shins from the community can be one suit.</p>
+        <div className="routes">{R.map(([id, h, t, a, f]) => <article key={id}><div className="route-pic">{pic(id) && <img src={pic(id)} alt="" />}</div><h2>{h}</h2><p>{t}</p><button className="btn" onClick={f}>{a}</button></article>)}</div></section>
       <Known />
     </div>
   );

@@ -41,3 +41,17 @@ export async function shareCard(body: Body, recipe: Recipe, by: string, height: 
   x.fillStyle = '#dff1ea'; x.font = '500 30px "Archivo Variable", sans-serif'; x.fillText(`${by ? `By ${by}. ` : ''}Fitted to ${height}. Made with Suitwright.`, 68, h - 62);
   return c.toDataURL('image/png');
 }
+
+/** Front, back and face side by side, so the AI can see what its lines became. */
+export function turnaround(body: Body, recipe: Recipe): Promise<Blob | undefined> {
+  const job = chain.then(async () => {
+    const w = 480, h = 900, c = document.createElement('canvas'); c.width = w * 3; c.height = h; const x = c.getContext('2d')!;
+    stage ??= new Stage(document.createElement('canvas'), { dpr: 1, preserve: true, ruler: false });
+    stage.resize(w, h); stage.setSuit(body, recipe, 7); stage.setPose('hero', 0);
+    for (const [i, key, deg] of [[0, null, 16], [1, null, 196], [2, 'helm', 24]] as const) { stage.frame(key, false, deg); stage.draw(); x.drawImage(stage.canvas, 0, 0, stage.canvas.width, stage.canvas.height, i * w, 0, w, h); }
+    clearTimeout(idle); idle = setTimeout(() => { stage?.dispose(); stage = null; }, 4000) as unknown as number;
+    return new Promise<Blob | undefined>((ok) => c.toBlob((b) => ok(b ?? undefined), 'image/jpeg', 0.86));
+  });
+  chain = job.catch(() => undefined);
+  return job.catch(() => undefined);
+}

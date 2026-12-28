@@ -16,7 +16,7 @@ export type Feature =
   | { k: 'flutes'; s0: number; s1: number; t0: number; t1: number; n: number; h: number }
   | { k: 'rim'; w: number; h: number; zone?: Zone; sides?: string }
   | { k: 'hole'; s0: number; s1: number; t0: number; t1: number }
-  | { k: 'mark'; d: (s: number, t: number) => number; up: number; bevel: number; zone?: Zone; hole?: boolean; box: [number, number, number, number][]; corners?: [number, number][] };
+  | { k: 'mark'; d: (s: number, t: number) => number; up: number; bevel: number; zone?: Zone; hole?: boolean; dome?: boolean; box: [number, number, number, number][]; corners?: [number, number][] };
 
 export interface PatchSpec {
   surf: (s: number, t: number) => V3;
@@ -106,7 +106,7 @@ export function buildPatch(p: PatchSpec, spacing = 5): Solid {
       // On a closed tube a shape may run across the seam, so its distance repeats every turn.
       const f0 = f, m = p.closed ? { ...f, d: (s: number, t: number) => Math.min(f0.d(s, t), f0.d(s - 1, t), f0.d(s + 1, t)) } : f;
       marks.push(m);
-      if (!f.hole) hf.push((s, t) => m.up * ramp(-m.d(s, t), m.bevel));
+      if (!f.hole) hf.push((s, t) => { const x = ramp(-m.d(s, t), m.bevel); return m.up * (m.dome ? Math.sqrt(x * (2 - x)) : x); });
       if (f.zone) { const z = Z[f.zone]; zf.push((s, t) => (m.d(s, t) < 0 ? z : -1)); }
     } else {
       S(f.s0, f.s1); T(f.t0, f.t1);
@@ -117,7 +117,7 @@ export function buildPatch(p: PatchSpec, spacing = 5): Solid {
   // Drawn shapes get a finer grid under them, so their outline can follow a curve.
   const fixedS = new Set(sl), fixedT = new Set(tl);
   if (marks.length) {
-    let fine = Math.max(1.5, Math.min(3.4, spacing * 0.42));
+    let fine = Math.max(1.6, Math.min(4, spacing * 0.55));
     for (const [list, L, a] of [[sl, W, 0], [tl, H, 2]] as const) {
       const span = marks.flatMap((m) => m.box.map((b) => [Math.max(0, b[a]), Math.min(1, b[a + 1])])).filter(([x, y]) => y > x), len = Math.min(1, span.reduce((q, [x, y]) => q + y - x, 0)) * L;
       const step = Math.max(fine, len / 230) / L, done: [number, number][] = [];
@@ -160,7 +160,7 @@ export function buildPatch(p: PatchSpec, spacing = 5): Solid {
         if (!K(i, j + 1) && !(p.pole && j === cT - 1)) wall(c, d);
       }
   } else {
-    let T3: number[] = [], C: number[] = [];
+    const T3: number[] = [], C: number[] = [];
     for (let j = 0; j < cT; j++) for (let i = 0; i < cS; i++) {
       const a = V(i, j), b = V(i + 1, j), c = V(i, j + 1), d = V(i + 1, j + 1), k = j * cS + i;
       T3.push(a, b, d); C.push(k); if (c !== d) { T3.push(a, d, c); C.push(k); }
@@ -173,8 +173,8 @@ export function buildPatch(p: PatchSpec, spacing = 5): Solid {
       const near = (l: number[], x: number) => { let b = 0; for (let i = 1; i < l.length; i++) if (Math.abs(l[i] - x) < Math.abs(l[b] - x)) b = i; return b; }, v = near(ts, t) * nS + near(ss, s);
       if (!own[v]) { sv[v] = s; tv[v] = t; own[v] = true; }
     }
-    for (const m of marks) for (const lift of m.hole || !m.up ? [0] : [0, m.bevel]) {
-      const r = carve(T3, C, sv, tv, own, polar, (s, t) => m.d(s, t) + lift, m.box, W, H, !!p.closed); T3 = r[0]; C = r[1];
+    for (const m of marks) for (const lift of m.hole || !m.up ? [0] : m.dome ? [0, m.bevel * 0.12, m.bevel * 0.4, m.bevel] : [0, m.bevel]) {
+      carve(T3, C, sv, tv, own, polar, (s, t) => m.d(s, t) + lift, m.box, W, H, !!p.closed);
     }
     const zs: number[] = [], K3: number[] = [];
     for (let q = 0; q < C.length; q++) {
@@ -233,16 +233,16 @@ function centre(v: number[], sv: number[], tv: number[], polar: (v: number) => b
   return [s / n, (tv[v[0]] + tv[v[1]] + tv[v[2]]) / 3];
 }
 
-/** Splits triangles along the line where `d` is zero, so an outline is made of real edges. Adds the new points to sv and tv. */
-function carve(T: number[], C: number[], sv: number[], tv: number[], own: boolean[], polar: (v: number) => boolean, d: (s: number, t: number) => number, box: [number, number, number, number][], W: number, H: number, closed: boolean): [number[], number[]] {
-  const near = (v: number) => { const t = tv[v]; return box.some((b) => t > b[2] && t < b[3] && [0, -1, 1].some((o) => (o === 0 || closed) && sv[v] + o > b[0] && sv[v] + o < b[1])); };
-  const val = new Map<number, number>(), room = new Map<number, number>(), hit: number[] = [], nT: number[] = [], nC: number[] = [];
+/** Splits triangles along the line where `d` is zero, so an outline is made of real edges. Changes the lists in place. */
+function carve(T: number[], C: number[], sv: number[], tv: number[], own: boolean[], polar: (v: number) => boolean, d: (s: number, t: number) => number, box: [number, number, number, number][], W: number, H: number, closed: boolean) {
+  const n0 = sv.length, near = new Uint8Array(n0);
+  for (const b of box) for (let v = 0; v < n0; v++) { if (tv[v] <= b[2] || tv[v] >= b[3]) continue; const s = sv[v]; if ((s > b[0] && s < b[1]) || (closed && ((s - 1 > b[0] && s - 1 < b[1]) || (s + 1 > b[0] && s + 1 < b[1])))) near[v] = 1; }
+  const val = new Map<number, number>(), room = new Map<number, number>(), hit: number[] = [];
   const gap = (a: number, b: number) => { let x = Math.abs(sv[a] - sv[b]); if (closed && x > 0.5) x = 1 - x; if (polar(a) || polar(b)) x = 0; return Math.hypot(x * W, (tv[a] - tv[b]) * H); };
-  for (let q = 0; q < C.length; q++) {
-    const a = T[q * 3], b = T[q * 3 + 1], c = T[q * 3 + 2];
-    if (!near(a) && !near(b) && !near(c)) { nT.push(a, b, c); nC.push(C[q]); continue; }
-    hit.push(q);
-    for (const [x, y] of [[a, b], [b, c], [c, a]]) { const l = gap(x, y); room.set(x, Math.min(room.get(x) ?? 1e9, l)); room.set(y, Math.min(room.get(y) ?? 1e9, l)); }
+  const note = (x: number, y: number) => { const l = gap(x, y), a = room.get(x), b = room.get(y); if (a === undefined || l < a) room.set(x, l); if (b === undefined || l < b) room.set(y, l); };
+  for (let q = 0, n = C.length; q < n; q++) {
+    const a = T[q * 3], b = T[q * 3 + 1], c = T[q * 3 + 2]; if (!near[a] && !near[b] && !near[c]) continue;
+    hit.push(q); note(a, b); note(b, c); note(c, a);
   }
   for (const [v, r] of room) {
     let x = d(polar(v) ? 0.5 : sv[v], tv[v]);
@@ -271,14 +271,14 @@ function carve(T: number[], C: number[], sv: number[], tv: number[], own: boolea
     const v = sv.length; sv.push(s); tv.push(tv[a] + (tv[b] - tv[a]) * x); own.push(true); made.set(key, v); return v;
   };
   for (const q of hit) {
-    const v = [T[q * 3], T[q * 3 + 1], T[q * 3 + 2]], f = v.map((a) => Math.sign(val.get(a)!)), put = (a: number, b: number, c: number) => { nT.push(a, b, c); nC.push(C[q]); };
-    if (!(f.includes(1) && f.includes(-1))) { put(v[0], v[1], v[2]); continue; }
+    const v = [T[q * 3], T[q * 3 + 1], T[q * 3 + 2]], f = v.map((a) => Math.sign(val.get(a)!));
+    if (!(f.includes(1) && f.includes(-1))) continue;
+    let first = true; const put = (a: number, b: number, c: number) => { if (first) { T[q * 3] = a; T[q * 3 + 1] = b; T[q * 3 + 2] = c; first = false; } else { T.push(a, b, c); C.push(C[q]); } };
     const z = f.indexOf(0);
     if (z >= 0) { const a = v[z], b = v[(z + 1) % 3], c = v[(z + 2) % 3], m = cross0(b, c); put(a, b, m); put(a, m, c); continue; }
     const k = f.findIndex((x, i) => x !== f[(i + 1) % 3] && x !== f[(i + 2) % 3]), a = v[k], b = v[(k + 1) % 3], c = v[(k + 2) % 3], x = cross0(a, b), y = cross0(c, a);
     put(a, x, y); if (gap(x, c) < gap(b, y)) { put(x, b, c); put(x, c, y); } else { put(x, b, y); put(b, c, y); }
   }
-  return [nT, nC];
 }
 
 /** Where two parts of a plate meet in a single point, each gets a point of its own. */

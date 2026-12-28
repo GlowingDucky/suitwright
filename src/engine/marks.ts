@@ -33,14 +33,15 @@ function field(bits: string): Float32Array {
 /** Corner points of a free shape, rounded off when it is meant to be soft. */
 export function outline(m: Mark): [number, number][] {
   let p = m.pts ?? [];
-  if (m.soft) for (let k = 0; k < 3; k++) p = p.flatMap((a, i) => { const b = p[(i + 1) % p.length]; return [[a[0] * 0.75 + b[0] * 0.25, a[1] * 0.75 + b[1] * 0.25], [a[0] * 0.25 + b[0] * 0.75, a[1] * 0.25 + b[1] * 0.75]] as [number, number][]; });
+  if (m.soft) for (let k = 0, n = p.length > 10 ? 2 : 3; k < n; k++) p = p.flatMap((a, i) => { const b = p[(i + 1) % p.length]; return [[a[0] * 0.75 + b[0] * 0.25, a[1] * 0.75 + b[1] * 0.25], [a[0] * 0.25 + b[0] * 0.75, a[1] * 0.25 + b[1] * 0.75]] as [number, number][]; });
   return p;
 }
 
 export function distance(m: Mark, W: number, H: number): Dist {
-  const c = Math.cos(rad(m.rot)), q = Math.sin(rad(m.rot)), a = (m.w * W) / 2, b = (m.h * W) / 2, poly = m.k === 'poly' ? outline(m).map(([x, y]) => [x * W * m.w, y * W * m.w]) : [], f = m.k === 'stamp' && m.bits ? field(m.bits) : null, r = m.round * Math.min(a, b);
+  const c = Math.cos(rad(m.rot)), q = Math.sin(rad(m.rot)), a = (m.w * W) / 2, b = (m.h * W) / 2, poly = m.k === 'poly' ? outline(m).map(([x, y]) => [x * W * m.w, y * W * m.w]) : [], f = m.k === 'stamp' && m.bits ? field(m.bits) : null, r = m.round * Math.min(a, b), far = reach(m) * W + 6;
   const one = (s: number, t: number) => {
-    const dx = (s - m.x) * W, dy = (t - m.y) * H, x = dx * c + dy * q, y = -dx * q + dy * c;
+    const dx = (s - m.x) * W, dy = (t - m.y) * H; if (Math.abs(dx) > far || Math.abs(dy) > far) return Math.max(Math.abs(dx), Math.abs(dy)) - far + 6; // well outside, no need to be exact
+    const x = dx * c + dy * q, y = -dx * q + dy * c;
     if (m.k === 'box') { const u = Math.abs(x) - a + r, v = Math.abs(y) - b + r; return Math.hypot(Math.max(u, 0), Math.max(v, 0)) + Math.min(Math.max(u, v), 0) - r; }
     if (m.k === 'oval') { const u = Math.hypot(x / a, y / b), g = Math.hypot(x / (a * a), y / (b * b)); return g < 1e-6 ? -Math.min(a, b) : (u * (u - 1)) / g; }
     if (f) { const u = (x / (2 * a) + 0.5) * STAMP - 0.5, v = (0.5 - y / (2 * b)) * STAMP - 0.5, px = (2 * Math.min(a, b)) / STAMP, i = Math.floor(u), j = Math.floor(v), g = (e: number, w: number) => f[Math.min(STAMP - 1, Math.max(0, w)) * STAMP + Math.min(STAMP - 1, Math.max(0, e))], fx = u - i, fy = v - j, out = Math.max(-u - 0.5, u - STAMP + 0.5, -v - 0.5, v - STAMP + 0.5, 0); return ((g(i, j) * (1 - fx) + g(i + 1, j) * fx) * (1 - fy) + (g(i, j + 1) * (1 - fx) + g(i + 1, j + 1) * fx) * fy + out) * px; }

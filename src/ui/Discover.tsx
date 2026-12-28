@@ -55,7 +55,7 @@ function Hero({ picks }: { picks: Design[] }) {
             {bad > 0 && <> Scaled by height alone, {bad} of {rows.length} pieces would pinch or rattle.</>}
           </p>
         </div>
-        <div className="row"><button className="btn main" onClick={() => go('body')}><Icon n="body" />Measure my body</button><button className="btn on-mat" onClick={() => { open(d.recipe, { id: d.id, name: d.name, by: d.by, body: d.body }); go('studio'); }}><Icon n="studio" />Open in studio</button></div>
+        <div className="row"><button className="btn main" onClick={() => go('body')}><Icon n="body" />Measure my body</button><button className="btn on-mat" onClick={() => go('create-ai')}><Icon n="spark" />Design with AI</button><button className="btn on-mat" onClick={() => { open(d.recipe, { id: d.id, name: d.name, by: d.by, body: d.body }); go('studio'); }}><Icon n="studio" />Open in studio</button></div>
       </div>
     </section>
   );

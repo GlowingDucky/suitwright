@@ -16,7 +16,7 @@ beforeAll(async () => {
   await db.exec(`create role anon; create role authenticated; create schema auth; create table auth.users (id uuid primary key);
     create function auth.uid() returns uuid language sql stable as $$ select nullif(current_setting('app.uid', true), '')::uuid $$;
     grant usage on schema auth, public to anon, authenticated; grant execute on function auth.uid() to anon, authenticated;`);
-  await db.exec(readFileSync('supabase/migrations/0001_community.sql', 'utf8'));
+  for (const f of ['0001_community', '0002_ai']) await db.exec(readFileSync(`supabase/migrations/${f}.sql`, 'utf8'));
   for (const u of [A, B, S]) await db.query('insert into auth.users values ($1)', [u]);
 }, 60000);
 
@@ -50,5 +50,12 @@ describe('community rules', () => {
     await as(A, `update orders set status = 'accepted' where id = $1`, [o]);
     await expect(as(S, `update orders set agreed_total = 900 where id = $1`, [o])).rejects.toThrow(/Only the shop/);
     expect((await as(A, 'select status, agreed_total from orders'))[0]).toMatchObject({ status: 'accepted' });
+  });
+  it('gives everyone a limited number of AI designs a day', async () => {
+    const turn = async (who: string | null) => (await as<{ ok: boolean }>(who, 'select take_ai_turn() as ok'))[0].ok;
+    for (let i = 0; i < 15; i++) expect(await turn(A), `turn ${i}`).toBe(true);
+    expect(await turn(A)).toBe(false); expect(await turn(A)).toBe(false); expect(await turn(B)).toBe(true);
+    await expect(turn(null)).rejects.toThrow(/permission denied/); await expect(as(A, 'select * from ai_turns')).rejects.toThrow(/permission denied/); await expect(as(A, 'update ai_turns set n = 0')).rejects.toThrow(/permission denied/);
+    await db.query(`update ai_turns set day = day - 1 where user_id = $1`, [A]); expect(await turn(A)).toBe(true);
   });
 });

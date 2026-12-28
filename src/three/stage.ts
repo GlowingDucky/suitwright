@@ -183,9 +183,9 @@ export class Stage {
   private filming = false; private host: [number, number] = [0, 0];
   get playing() { return this.clip?.c.id ?? null; }
   /** Every plate flies in and locks on, in the order you would really put them on. */
-  suitUp() {
+  suitUp(only?: string) {
     if (!this.rig || calm()) return;
-    const now = this.last || performance.now(), at: NonNullable<Stage['enter']>['at'] = new Map(), keys = [...this.partMesh.keys()].sort((a, b) => WEAR_ORDER.indexOf(this.partMesh.get(a)!.userData.part) - WEAR_ORDER.indexOf(this.partMesh.get(b)!.userData.part));
+    const now = this.last || performance.now(), at: NonNullable<Stage['enter']>['at'] = (only && this.enter?.at) || new Map(), keys = [...this.partMesh.keys()].filter((k) => !only || this.partMesh.get(k)!.userData.part === only || (only === 'helm' && k === 'visor')).sort((a, b) => WEAR_ORDER.indexOf(this.partMesh.get(a)!.userData.part) - WEAR_ORDER.indexOf(this.partMesh.get(b)!.userData.part));
     let n = 0; const M = solvePose(this.rig, this.pose);
     for (const k of keys) {
       const m = this.partMesh.get(k)!, g = M[m.userData.bone]; if (!g) continue;
@@ -193,7 +193,7 @@ export class Stage {
       const c = m.geometry.boundingSphere!.center.clone().multiplyScalar(S).applyMatrix4(new THREE.Matrix4().fromArray([...g.slice(0, 12), g[12] * S, g[13] * S, g[14] * S, 1])), d = new THREE.Vector3(c.x * 2.4 + (Math.random() - 0.5) * 0.5, (c.y - 0.75) * 0.9 + 0.35, c.z * 2 + 0.55 * Math.sign(c.z || 1)).normalize().multiplyScalar(1.05 + Math.random() * 0.4);
       at.set(k, { t: now + 120 + n * 62, from: d, rot: new THREE.Quaternion().setFromEuler(new THREE.Euler((Math.random() - 0.5) * 3.4, (Math.random() - 0.5) * 3.4, (Math.random() - 0.5) * 2.4)), hit: false }); n++;
     }
-    this.enter = { t0: now, end: now + 120 + n * 62 + 760, at }; this.dirty = true;
+    this.enter = { t0: only && this.enter ? this.enter.t0 : now, end: now + 120 + n * 62 + 760, at }; this.dirty = true;
   }
 
   draw() {

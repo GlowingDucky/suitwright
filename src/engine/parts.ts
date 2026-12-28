@@ -2,7 +2,7 @@ import type { Body } from './measures';
 import { type Bone, type Rig, type Segment, type Side, rigFor } from './body';
 import { type Feature, type PatchSpec, type Solid, type Zone, buildPatch, loft, merge, mirror, patchSize, ZONES } from './patch';
 import { type Flat, flatten } from './flat';
-import { corners, distance, reach } from './marks';
+import { corners, distance, outline, reach } from './marks';
 import { type FitReport, fitFile, getRaw } from './import';
 import { type PartId, type Recipe, type StyleId, cfg, isOn, PART_IDS } from './recipe';
 import { type V3, add, cross, dot, lerp, mul, norm, rad, smooth, sub } from './vec';
@@ -178,6 +178,17 @@ function band(c: Ctx): Feature[] {
   }
 }
 
+/** Holes in the face of a blank helmet that count as eyes. */
+export const eyeMarks = (r: Recipe) => (cfg(r, 'helm').marks ?? []).filter((m) => m.hole && m.y > 0.3 && m.y < 0.72 && Math.abs(m.x - 0.5) < 0.2);
+/** The window around those eyes, so the visor behind them is the right size. */
+function ownEyes(r: Recipe, spec: PatchSpec): [number, number, number, number] {
+  const F = flatten(spec); let a = 1, b = 0, lo = 1, hi = 0;
+  for (const m of eyeMarks(r)) {
+    const an = rad(m.rot), cs = Math.cos(an), sn = Math.sin(an), pts = m.k === 'poly' ? outline(m).map(([x, y]) => [x * m.w, y * m.w]) : [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([x, y]) => [(x * m.w) / 2, (y * m.h) / 2]);
+    for (const [x, y] of pts) { const u = m.x + x * cs - y * sn, v = m.y + ((x * sn + y * cs) * F.W) / F.H; for (const q of m.twin ? [u, 1 - u] : [u]) { const [s, t] = F.inv(q, v); a = Math.min(a, s); b = Math.max(b, s); lo = Math.min(lo, t); hi = Math.max(hi, t); } }
+  }
+  return [Math.max(0.24, a), Math.min(0.76, b), Math.max(0.3, lo), Math.min(0.84, hi)];
+}
 function helmSpec(c: Ctx): { spec: PatchSpec; eyes: [number, number, number, number] | null } {
   const { rig, st, k } = c, hh = rig.headH, seg = rig.seg.helm;
   const front = (s: number) => Math.exp(-(((s - 0.5) / 0.13) ** 2));
@@ -190,7 +201,10 @@ function helmSpec(c: Ctx): { spec: PatchSpec; eyes: [number, number, number, num
   const off = (s: number, t: number) => c.r.pad + 5 + c.room + c.bulk * 5 + jaw * front(s) * (1 - smooth((t - 0.16) / 0.36)) + (st === 'chitin' ? 26 * Math.exp(-(((s < 0.5 ? s : 1 - s) / 0.1) ** 2)) * smooth((t - 0.35) / 0.3) * (1 - smooth((t - 0.8) / 0.2)) : 0);
   const fin = c.r.crest === 'fin';
   let f: Feature[], eyes: [number, number, number, number] | null = [0.335, 0.665, 0.5, 0.645];
-  if (st === 'plain') { eyes = [0.36, 0.64, 0.5, 0.63]; f = [hole(...eyes)]; }
+  if (st === 'plain') {
+    eyes = [0.36, 0.64, 0.5, 0.63];
+    f = cfg(c.r, 'helm').slit === false && eyeMarks(c.r).length ? [] : [hole(...eyes)];
+  }
   else if (st === 'vanguard') f = [
     { k: 'rim', w: 7, h: 1.6 * k, zone: 'secondary', sides: 'b' }, pl(0.3, 0.7, 0.465, 0.68, 3 * k, 'secondary', 3), hole(...eyes),
     ...duo(0.2, 0.285, 0.36, 0.68, 5 * k, 'secondary', 4), ...duo(0.225, 0.262, 0.46, 0.58, 2, 'glow', 2), ...duo(0.33, 0.45, 0.12, 0.38, 2.6 * k, undefined, 4), pl(0.465, 0.535, 0.1, 0.42, 3.4 * k, 'secondary', 4),
@@ -282,6 +296,8 @@ export function flatFor(rig: Rig, r: Recipe, id: PartId): Flat {
   const c = cfg(r, id), p = plateFor(rig, r, id);
   return flatten(p, c.top || c.low ? plateFor(rig, { ...r, parts: { ...r.parts, [id]: { ...c, top: undefined, low: undefined } } }, id) : p);
 }
+/** Which way a spot on a plate faces, in the frame of its bone. */
+export function plateNormal(rig: Rig, r: Recipe, id: PartId, s: number, t: number): V3 { const p = plateFor(rig, r, id).surf, e = 1e-3; return norm(cross(sub(p(s + e, t), p(s - e, t)), sub(p(s, t + e), p(s, t - e)))); }
 /** Plate definition for every piece except the crest, with whatever was drawn on it. */
 export function specFor(rig: Rig, r: Recipe, id: PartId): PatchSpec {
   const p = plateFor(rig, r, id), l = cfg(r, id).marks;
@@ -289,7 +305,7 @@ export function specFor(rig: Rig, r: Recipe, id: PartId): PatchSpec {
   const F = flatFor(rig, r, id), { W, H } = F;
   return { ...p, features: [...p.features, ...l.map((m): Feature => {
     const q = reach(m), one = (x: number) => F.near(x, m.y, q + 3 / W, (q * W + 3) / H), D = distance(m, W, H);
-    return { k: 'mark', d: (s, t) => D(...F.at(s, t)), up: m.up, bevel: m.bevel, zone: m.zone >= 0 && !m.hole ? ZONES[m.zone] : undefined, hole: m.hole, box: m.twin ? [...one(m.x), ...one(1 - m.x)] : one(m.x), corners: corners(m, W, H).map(([u, v]) => F.inv(u, v)) };
+    return { k: 'mark', d: (s, t) => D(...F.at(s, t)), up: m.up, bevel: m.bevel, zone: m.zone >= 0 && !m.hole ? ZONES[m.zone] : undefined, hole: m.hole, dome: m.dome, box: m.twin ? [...one(m.x), ...one(1 - m.x)] : one(m.x), corners: corners(m, W, H).map(([u, v]) => F.inv(u, v)) };
   })] };
 }
 function plateFor(rig: Rig, r: Recipe, id: PartId): PatchSpec {
@@ -302,7 +318,7 @@ function plateFor(rig: Rig, r: Recipe, id: PartId): PatchSpec {
   switch (id) {
     case 'helm': return helmSpec(c).spec;
     case 'visor': {
-      const { spec, eyes } = helmSpec(ctxFor(rig, r, 'helm')), e = eyes ?? [0.36, 0.64, 0.4, 0.6], ms = 0.016, mt = 0.03;
+      const h = ctxFor(rig, r, 'helm'), { spec, eyes } = helmSpec(h), e = h.st === 'plain' && cfg(r, 'helm').slit === false && eyeMarks(r).length ? ownEyes(r, spec) : (eyes ?? [0.36, 0.64, 0.4, 0.6]), ms = 0.016, mt = 0.03;
       const s = (x: number) => lerp(e[0] - ms, e[1] + ms, x), t = (x: number) => lerp(e[2] - mt, e[3] + mt, x);
       return { surf: (x, y) => spec.surf(s(x), t(y)), off: (x, y) => spec.off(s(x), t(y)) - 3, thick: 2, base: 'glow', features: [] };
     }
@@ -412,12 +428,18 @@ export function activeParts(r: Recipe): PartId[] {
   return PART_IDS.filter((p) => (isOn(r, p) || (p === 'crest' && !!cfg(r, p).file && cfg(r, p).on)) && !(p === 'visor' && (openFace || !isOn(r, 'helm'))));
 }
 
+const made = new WeakMap<Body, Map<string, Built[]>>();
+/** All plates of a suit. A plate that did not change since last time is not built again. */
 export function buildSuit(body: Body, r: Recipe, spacing = 8, only?: PartId[]): Built[] {
-  const rig = rigFor(body), out: Built[] = [];
+  const rig = rigFor(body), out: Built[] = [], bare = (p: PartId) => ({ ...cfg(r, p), tint: 0 }), all = [spacing, r.style, r.bulk, r.relief, r.point, r.wall, r.pad, r.crest];
+  let keep = made.get(body); if (!keep) made.set(body, (keep = new Map()));
   for (const id of only ?? activeParts(r)) {
-    const d = PARTS[id], solid = buildPart(rig, r, id, spacing), other = d.lr && cfg(r, id).fileR ? buildPart(rig, r, id, spacing, true) : solid;
-    if (!d.lr) out.push({ key: id, id, side: 'C', bone: d.bone, solid });
-    else out.push({ key: id + 'L', id, side: 'L', bone: d.bone + 'L', solid }, { key: id + 'R', id, side: 'R', bone: d.bone + 'R', solid: mirror(other) });
+    const d = PARTS[id], c = cfg(r, id), key = c.file ? '' : JSON.stringify([id, all, bare(id), d.group === 'Head' ? bare('helm') : 0]), old = key && keep.get(key);
+    if (old) { keep.delete(key); keep.set(key, old); out.push(...old); continue; }
+    const solid = buildPart(rig, r, id, spacing), other = d.lr && c.fileR ? buildPart(rig, r, id, spacing, true) : solid;
+    const l: Built[] = !d.lr ? [{ key: id, id, side: 'C', bone: d.bone, solid }] : [{ key: id + 'L', id, side: 'L', bone: d.bone + 'L', solid }, { key: id + 'R', id, side: 'R', bone: d.bone + 'R', solid: mirror(other) }];
+    if (key) { keep.set(key, l); if (keep.size > 90) keep.delete(keep.keys().next().value!); }
+    out.push(...l);
   }
   return out;
 }

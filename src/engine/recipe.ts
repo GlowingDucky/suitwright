@@ -33,6 +33,8 @@ export interface Mark {
   k: 'box' | 'oval' | 'poly' | 'stamp'; x: number; y: number; w: number; h: number; rot: number;
   /** Height above the plate in mm, below zero is sunken. */
   up: number; bevel: number; round: number; zone: number; hole?: boolean; twin?: boolean;
+  /** Swells up like a pebble in place of a flat top with sloped sides. */
+  dome?: boolean;
   pts?: [number, number][]; soft?: boolean; bits?: string;
 }
 export interface PartCfg {
@@ -47,6 +49,8 @@ export interface PartCfg {
   marks?: Mark[];
   /** Outline changes in mm at 7 points along the top and bottom edge. */
   top?: number[]; low?: number[];
+  /** Blank helmet only: leave out the standard eye slit once eyes are drawn. */
+  slit?: false;
 }
 export type Finish = 'matte' | 'satin' | 'gloss' | 'metal';
 export interface Recipe {
@@ -102,8 +106,8 @@ function cleanFile(f: any): FileRef | null {
 }
 function cleanMark(m: any): Mark | null {
   if (!m || !['box', 'oval', 'poly', 'stamp'].includes(m.k)) return null;
-  const o: Mark = { k: m.k, x: N(m.x, -0.2, 1.2, 0.5), y: N(m.y, -0.2, 1.2, 0.5), w: N(m.w, 0.005, 2, 0.2), h: N(m.h, 0.005, 3, 0.2), rot: N(m.rot, -360, 360, 0), up: N(m.up, -4, 25, 2), bevel: N(m.bevel, 0.4, 12, 1.5), round: N(m.round, 0, 1, 0), zone: Math.round(N(m.zone, -1, 3, -1)) };
-  if (m.hole) o.hole = true; if (m.twin) o.twin = true; if (m.soft) o.soft = true;
+  const o: Mark = { k: m.k, x: N(m.x, -0.2, 1.2, 0.5), y: N(m.y, -0.2, 1.2, 0.5), w: N(m.w, 0.005, 2, 0.2), h: N(m.h, 0.005, 3, 0.2), rot: N(m.rot, -360, 360, 0), up: N(m.up, -4, 40, 2), bevel: N(m.bevel, 0.4, 60, 1.5), round: N(m.round, 0, 1, 0), zone: Math.round(N(m.zone, -1, 3, -1)) };
+  if (m.hole) o.hole = true; if (m.twin) o.twin = true; if (m.soft) o.soft = true; if (m.dome) o.dome = true;
   if (m.k === 'poly') { if (!Array.isArray(m.pts) || m.pts.length < 3) return null; o.pts = m.pts.slice(0, 60).map((p: any) => [N(p?.[0], -2, 2, 0), N(p?.[1], -2, 2, 0)]); }
   if (m.k === 'stamp') { if (typeof m.bits !== 'string' || !/^[A-Za-z0-9_-]{600,700}$/.test(m.bits)) return null; o.bits = m.bits; }
   return o;
@@ -132,6 +136,7 @@ export function cleanRecipe(x: unknown): Recipe | null {
     const f = cleanFile(c.file), g = cleanFile(c.fileR); if (f) q.file = f; if (f && g) q.fileR = g;
     if (Array.isArray(c.marks)) { const l = c.marks.slice(0, 40).map(cleanMark).filter((m: Mark | null): m is Mark => !!m); if (l.length) q.marks = l; }
     for (const k of ['top', 'low'] as const) if (Array.isArray(c[k]) && c[k].length === 7) q[k] = c[k].map((v: unknown) => num(v, -80, 80, 0));
+    if (p === 'helm' && c.slit === false) q.slit = false;
     parts[p] = q;
   }
   return {

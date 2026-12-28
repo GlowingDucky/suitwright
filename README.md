@@ -12,6 +12,7 @@ Armour files on the internet are finished meshes, sized to whoever made them. Sc
 | --- | --- |
 | **Discover** | Trending, most popular, new, "built like me", likes, saves, remixes, share links and share pictures |
 | **Body** | Two phone photos, a 3D scan (OBJ, STL, PLY, GLB) or a tape measure. Tape always wins. Each value shows where it came from |
+| **AI designer** | Describe an idea or show a picture. Claude writes a full suit, plate by plate, while you watch. Change it with words, go back to any version, edit every shape |
 | **Create** | Bring model files and have them bent to your body, draw your own plates, or change a finished suit. All three mix in one suit |
 | **Shape** | 18 kinds of plate in 5 styles plus blank ones, mixed per piece, crests, volume, detail, wall thickness |
 | **Draw** | A flat pattern of each plate, true to size. Raise, sink or cut out shapes and logos, pull the outline, trace a picture |
@@ -25,6 +26,10 @@ Armour files on the internet are finished meshes, sized to whoever made them. Sc
 | **Build kit** | One STL per piece, a coloured 3MF, the joints, a parts list and a printable build guide |
 
 ## Make your own
+
+**With AI.** Type what you have in mind, add a picture if you like, and watch the plates arrive. The AI does not make a 3D model or a picture. It writes a recipe: which plates, which outlines, which shapes in millimetres on the pattern of each plate, which colours. That is why the result fits, is closed, can be cut and joined like everything else here, and stays editable. "Look at it and improve it" sends a front, back and face view of the result back to the AI, so it can see its own work.
+
+It is told to design something new. A picture of a known character only gives mood and material, and a sketch of your own is followed closely. Everything it writes passes the same check as a share code from a stranger.
 
 **From files.** Drop in STL, OBJ, 3MF, PLY or GLB. The file name says which piece it is, or you pick it. Suitwright finds the right way up out of 24 positions and the unit, lays the file against a blank plate of the same kind and moves its inside to your skin plus padding. The outside follows by the same amount, so walls and details keep their size. Then it is cut, joined and engraved like any other plate. One side can be mirrored to the other. Paint areas by clicking them.
 
@@ -44,6 +49,16 @@ npm run build:single   # everything in one HTML file
 
 `dist/` is a static site. Any host works, over HTTPS so the camera is allowed. On a phone it can be added to the home screen and keeps working offline.
 
+## Connect the AI
+
+| Where | How |
+| --- | --- |
+| On your own computer | Put a [Claude API key](https://platform.claude.com) in `.env.local` as `ANTHROPIC_API_KEY=…` and run `npm run dev`. The key stays in that process |
+| On a live site | Set up the community below, run `supabase/migrations/0002_ai.sql`, then `npx supabase functions deploy design` and `npx supabase secrets set ANTHROPIC_API_KEY=…`. Build with `VITE_AI=on`. People sign in first and get 15 designs a day, a number you change in that SQL file |
+| Without a key | The AI page then offers to copy the question for any AI chat you already use, and builds the answer you paste back |
+
+`SUITWRIGHT_MODEL` picks another model, the default is `claude-sonnet-5-6`. The browser only sends words and pictures. The instructions live on the server in `supabase/functions/_shared/ask.ts`, so the function is of no use for anything but armour. Words and pictures are passed on and not stored.
+
 ## How it is built
 
 ```
@@ -62,10 +77,11 @@ src/engine/   no DOM, no React, runs in Node and in a worker
   scan.ts       landmarks from a scan or from two silhouettes
   estimate.ts   plastic, time, cost, shop quotes
   export.ts     STL, 3MF, the kit
+src/ai/       the AI designer: reading its lines, asking, versions
 src/three/    the 3D view and pictures
 src/ui/       screens
 src/api/      community client, falls back to example data
-supabase/     database schema with access rules
+supabase/     database schema with access rules, and the AI function
 ```
 
 Boolean operations use [Manifold](https://github.com/elalish/manifold), 3D uses three.js, and the photo outline uses the MediaPipe pose model. The model is copied from `node_modules` and served with the app. Photos never leave the device.
@@ -84,6 +100,7 @@ Only recipes, names and the maker's height are stored. Proportions are added whe
 
 ## Good to know
 
+- **AI designs differ in quality.** The files are always closed and in range, but taste is another matter. Eyes and vents can end up in odd places, so look at the helmet before you print, and use the change box.
 - **Not proven on a printer yet.** The files are checked for being closed, in one piece and within the bed, and the joints are there, but nobody has printed a suit. Print one forearm and one joint first.
 - Bringing files was tested on our own armour, turned and rescaled, not on files from many different modellers. A file with holes is flagged and has to be repaired first. Domes, such as shoulders and knees, are cut but get no joints. Very thick or very ornate insides fit less closely.
 - Cost and time come from volume and surface, not from a slicer. Expect up to a quarter of difference.

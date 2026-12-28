@@ -30,7 +30,9 @@ export function flatten(p: Pick<PatchSpec, 'surf' | 'closed' | 'pole'>, base: Pi
     for (let i = M - 1; i >= 0; i--) U[o + i] = U[o + i + 1] - gap(pt[o + i], pt[o + i + 1], up) / W;
   }
   for (let i = 0; i <= N; i++) { Vv[i] = up ? (dir * (pt[i][1] - a[1])) / H : 0; for (let j = 1; j <= N; j++) Vv[j * n1 + i] = Vv[(j - 1) * n1 + i] + gap(pt[j * n1 + i], pt[(j - 1) * n1 + i], false) / H; }
-  const at = (s: number, t: number): [number, number] => {
+  let ls = NaN, lt = NaN, lo: [number, number] = [0, 0]; // many shapes ask for the same spot in a row
+  const at = (s: number, t: number): [number, number] => { if (s === ls && t === lt) return lo; ls = s; lt = t; return (lo = place(s, t)); };
+  const place = (s: number, t: number): [number, number] => {
     let turn = 0; if (p.closed) { while (s < 0) { s++; turn--; } while (s > 1) { s--; turn++; } }
     const x = s * N, y = t * N, i = Math.min(N - 1, Math.max(0, Math.floor(x))), j = Math.min(N - 1, Math.max(0, Math.floor(y))), fx = x - i, fy = y - j, k = j * n1 + i;
     const mix = (g: Float64Array) => (g[k] * (1 - fx) + g[k + 1] * fx) * (1 - fy) + (g[k + n1] * (1 - fx) + g[k + n1 + 1] * fx) * fy;
