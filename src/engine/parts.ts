@@ -1,6 +1,9 @@
 import type { Body } from './measures';
 import { type Bone, type Rig, type Segment, type Side, rigFor } from './body';
-import { type Feature, type PatchSpec, type Solid, type Zone, buildPatch, loft, merge, mirror, patchSize } from './patch';
+import { type Feature, type PatchSpec, type Solid, type Zone, buildPatch, loft, merge, mirror, patchSize, ZONES } from './patch';
+import { type Flat, flatten } from './flat';
+import { corners, distance, reach } from './marks';
+import { type FitReport, fitFile, getRaw } from './import';
 import { type PartId, type Recipe, type StyleId, cfg, isOn, PART_IDS } from './recipe';
 import { type V3, add, cross, dot, lerp, mul, norm, rad, smooth, sub } from './vec';
 
@@ -33,19 +36,21 @@ export const PARTS: Record<PartId, PartDef> = {
   boot: { id: 'boot', label: 'Boot cover', code: 'BO', bone: 'foot', lr: true, group: 'Legs', worn: 'Elastic under the sole in front of the heel. Glue an anti-slip pad under it.', straps: { n: 1, width: 25, fixed: 260, what: 'elastic under the sole' } },
 };
 
-const PEAK: Record<StyleId, number> = { vanguard: 14, paladin: 30, lamellar: 9, exo: 0, chitin: 38 };
-const CHEV: Record<StyleId, number> = { vanguard: 0.75, paladin: 0.5, lamellar: 0.25, exo: 0, chitin: 1 };
+const PEAK: Record<StyleId, number> = { vanguard: 14, paladin: 30, lamellar: 9, exo: 0, chitin: 38, plain: 12 };
+const CHEV: Record<StyleId, number> = { vanguard: 0.75, paladin: 0.5, lamellar: 0.25, exo: 0, chitin: 1, plain: 0 };
 
-interface Ctx { rig: Rig; r: Recipe; id: PartId; st: StyleId; k: number; peak: number; chev: number; w: number; d: number; l: number; room: number; bulk: number }
+interface Ctx { rig: Rig; r: Recipe; id: PartId; st: StyleId; k: number; peak: number; chev: number; w: number; d: number; l: number; room: number; bulk: number; top: Fn; low: Fn }
 function ctxFor(rig: Rig, r: Recipe, id: PartId): Ctx {
   const c = cfg(r, id), st = c.style ?? r.style;
   return {
     rig, r, id, st, k: r.relief, peak: PEAK[st] * r.point * (rig.body.m.height / 1780), chev: CHEV[st] * (0.35 + 0.65 * r.point),
-    w: c.w ?? 1, d: c.d ?? 1, l: c.l ?? 1, room: c.room ?? 0, bulk: r.bulk,
+    w: c.w ?? 1, d: c.d ?? 1, l: c.l ?? 1, room: c.room ?? 0, bulk: r.bulk, top: curve(c.top), low: curve(c.low),
   };
 }
 
 type Fn = (x: number) => number;
+/** Smooth line through 7 handles spread over the width. */
+export const curve = (v?: number[]): Fn => { if (!v || v.every((x) => !x)) return () => 0; const n = v.length - 1; return (s) => { const x = Math.min(n - 1e-6, Math.max(0, s * n)), i = Math.floor(x), f = x - i, p = (k: number) => v[Math.min(n, Math.max(0, k))], a = p(i - 1), b = p(i), c = p(i + 1), d = p(i + 2); return b + 0.5 * f * (c - a + f * (2 * a - 5 * b + 4 * c - d + f * (3 * (b - c) + d - a))); }; };
 interface TubeOpt { seg: Segment; y0: number; y1: number; mid: number; span: number | Fn; low?: Fn; top?: Fn; closed?: boolean }
 
 /** Maps the unit grid onto a stretch of a body segment. Interior lines bow with `chev`; the outline does not. */
@@ -54,7 +59,7 @@ function tube(c: Ctx, o: TubeOpt): PatchSpec['surf'] {
   const span = typeof o.span === 'number' ? () => o.span as number : o.span;
   return (s, t) => {
     const q = Math.abs(2 * s - 1), tt = t + c.chev * 0.42 * (q - 0.5) * t * (1 - t);
-    const y = lerp(y0 + (o.low?.(s) ?? 0), y1 + (o.top?.(s) ?? 0), tt), th = rad(o.mid + (s - 0.5) * span(tt));
+    const y = lerp(y0 + (o.low?.(s) ?? 0) - c.low(s), y1 + (o.top?.(s) ?? 0) + c.top(s), tt), th = rad(o.mid + (s - 0.5) * span(tt));
     const p = o.seg.point(y, th), g = o.seg.at(y);
     return [g.cx + (p[0] - g.cx) * c.w, y, g.cz + (p[2] - g.cz) * c.d];
   };
@@ -66,7 +71,7 @@ function dome(c: Ctx, o: { c: V3; dir: V3; rx: number; ry: number; rs: number; u
   const A = rad(o.up) * o.ry, B = o.drop + rad(o.down) * o.ry, D = (A + B) * c.l;
   return (s, t) => {
     const q = Math.abs(2 * s - 1), tt = t + c.chev * 0.42 * (q - 0.5) * t * (1 - t);
-    const v = tt * D - B * c.l, psi = rad(lerp(-o.side, o.side, s)), cp = Math.cos(psi);
+    const v = lerp(-B * c.l - c.low(s), D - B * c.l + c.top(s), tt), psi = rad(lerp(-o.side, o.side, s)), cp = Math.cos(psi);
     let a = 0, y = v;
     if (v > 0 || o.drop === 0) { a = v / o.ry; y = o.ry * Math.sin(a); }
     const f = o.rx * kx * cp * Math.cos(a);
@@ -91,6 +96,7 @@ const hole = (s0: number, s1: number, t0: number, t1: number): Feature => ({ k: 
 function limb(c: Ctx, long: boolean): Feature[] {
   const k = c.k;
   switch (c.st) {
+    case 'plain': return [];
     case 'vanguard': return [
       { k: 'rim', w: 5, h: 0.8 * k, zone: 'secondary' },
       ...duo(0.1, 0.36, 0.1, 0.9, 1.7 * k), pl(0.4, 0.6, 0.06, 0.94, 2.6 * k, 'secondary'),
@@ -119,6 +125,7 @@ function limb(c: Ctx, long: boolean): Feature[] {
 function torso(c: Ctx, front: boolean): Feature[] {
   const k = c.k;
   switch (c.st) {
+    case 'plain': return [];
     case 'vanguard': return front ? [
       { k: 'rim', w: 6, h: 1 * k, zone: 'secondary' }, ...duo(0.1, 0.445, 0.48, 0.86, 3.4 * k, undefined, 5), ...duo(0.15, 0.4, 0.56, 0.78, 1.4 * k, undefined, 3),
       pl(0.462, 0.538, 0.3, 0.82, 2.4 * k, 'secondary'), pl(0.482, 0.518, 0.52, 0.74, -1.8, 'glow', 1),
@@ -150,6 +157,7 @@ function torso(c: Ctx, front: boolean): Feature[] {
 function cap(c: Ctx, big: boolean): Feature[] {
   const k = c.k;
   switch (c.st) {
+    case 'plain': return [];
     case 'vanguard': return [{ k: 'rim', w: 6, h: 1 * k, zone: 'secondary' }, pl(0.14, 0.86, 0.3, 0.9, 2.8 * k, undefined, 4), pl(0.24, 0.76, 0.42, 0.8, 1.8 * k, undefined, 4), pl(0.12, 0.88, 0.09, 0.22, 2.2 * k, 'secondary', 3), ...(big ? [pl(0.42, 0.58, 0.5, 0.56, -1.6, 'glow', 0.9)] : []), ...duo(0.3, 0.36, 0.12, 0.19, 1.4 * k, 'trim', 1.4)];
     case 'paladin': return [{ k: 'ridge', s: 0.5, w: 0.4, h: 7 * k }, { k: 'flutes', s0: 0.16, s1: 0.84, t0: 0.3, t1: 0.88, n: 7, h: 2.2 * k }, ...(big ? [{ k: 'lames', t0: 0.02, t1: 0.28, n: 2, h: 4 * k } as Feature] : []), { k: 'rim', w: 7, h: 2.2 * k, zone: 'trim' }];
     case 'lamellar': return [{ k: 'lames', t0: 0.03, t1: big ? 0.8 : 0.95, n: big ? 5 : 3, h: 4 * k, band: 'secondary' }, ...duo(0.22, 0.245, 0.04, 0.8, 1.6, 'trim', 1), { k: 'rim', w: 4.5, h: 1.3 * k, zone: 'trim', sides: 'lr' }];
@@ -161,6 +169,7 @@ function cap(c: Ctx, big: boolean): Feature[] {
 function band(c: Ctx): Feature[] {
   const k = c.k;
   switch (c.st) {
+    case 'plain': return [];
     case 'vanguard': return [{ k: 'rim', w: 5, h: 1 * k, zone: 'secondary', sides: 'bt' }, pl(0.42, 0.58, 0.1, 0.9, 4 * k, 'secondary', 4), pl(0.46, 0.54, 0.36, 0.64, -1.6, 'glow', 1), ...duo(0.12, 0.24, 0.16, 0.84, 3 * k, undefined, 3), ...duo(0.27, 0.38, 0.16, 0.84, 3 * k, undefined, 3)];
     case 'paladin': return [{ k: 'rim', w: 6, h: 2 * k, zone: 'trim', sides: 'bt' }, { k: 'ridge', s: 0.5, w: 0.08, h: 6 * k }, pl(0.44, 0.56, 0.2, 0.8, 2.4 * k, 'trim', 3)];
     case 'lamellar': return [{ k: 'lames', t0: 0.04, t1: 0.96, n: 2, h: 3.4 * k, band: 'secondary' }, pl(0.45, 0.55, 0.08, 0.92, 4 * k, 'trim', 4)];
@@ -172,16 +181,17 @@ function band(c: Ctx): Feature[] {
 function helmSpec(c: Ctx): { spec: PatchSpec; eyes: [number, number, number, number] | null } {
   const { rig, st, k } = c, hh = rig.headH, seg = rig.seg.helm;
   const front = (s: number) => Math.exp(-(((s - 0.5) / 0.13) ** 2));
-  const drop = { vanguard: 4, paladin: 16, lamellar: 0, exo: 0, chitin: 22 }[st];
+  const drop = { vanguard: 4, paladin: 16, lamellar: 0, exo: 0, chitin: 22, plain: 6 }[st];
   const open = st === 'lamellar';
-  const surf = tube({ ...c, chev: { vanguard: 0.5, paladin: 0.35, lamellar: 0, exo: 0, chitin: 1.25 }[st] * (0.5 + 0.5 * c.r.point) * 3 }, {
+  const surf = tube({ ...c, chev: { vanguard: 0.5, paladin: 0.35, lamellar: 0, exo: 0, chitin: 1.25, plain: 0 }[st] * (0.5 + 0.5 * c.r.point) * 3 }, {
     seg, y0: -0.2 * hh, y1: seg.y1, mid: 0, span: 360, low: (s) => -drop * front(s) + (open ? 0 : 10 * Math.exp(-(((Math.abs(s - 0.5) - 0.25) / 0.09) ** 2))),
   });
-  const jaw = { vanguard: 13, paladin: 26, lamellar: 0, exo: 12, chitin: 20 }[st] * (0.6 + c.bulk);
+  const jaw = { vanguard: 13, paladin: 26, lamellar: 0, exo: 12, chitin: 20, plain: 9 }[st] * (0.6 + c.bulk);
   const off = (s: number, t: number) => c.r.pad + 5 + c.room + c.bulk * 5 + jaw * front(s) * (1 - smooth((t - 0.16) / 0.36)) + (st === 'chitin' ? 26 * Math.exp(-(((s < 0.5 ? s : 1 - s) / 0.1) ** 2)) * smooth((t - 0.35) / 0.3) * (1 - smooth((t - 0.8) / 0.2)) : 0);
   const fin = c.r.crest === 'fin';
   let f: Feature[], eyes: [number, number, number, number] | null = [0.335, 0.665, 0.5, 0.645];
-  if (st === 'vanguard') f = [
+  if (st === 'plain') { eyes = [0.36, 0.64, 0.5, 0.63]; f = [hole(...eyes)]; }
+  else if (st === 'vanguard') f = [
     { k: 'rim', w: 7, h: 1.6 * k, zone: 'secondary', sides: 'b' }, pl(0.3, 0.7, 0.465, 0.68, 3 * k, 'secondary', 3), hole(...eyes),
     ...duo(0.2, 0.285, 0.36, 0.68, 5 * k, 'secondary', 4), ...duo(0.225, 0.262, 0.46, 0.58, 2, 'glow', 2), ...duo(0.33, 0.45, 0.12, 0.38, 2.6 * k, undefined, 4), pl(0.465, 0.535, 0.1, 0.42, 3.4 * k, 'secondary', 4),
     ...duo(0.36, 0.42, 0.18, 0.21, -1.5, 'trim', 0.8), ...duo(0.36, 0.42, 0.25, 0.28, -1.5, 'trim', 0.8), ...(fin ? [] : [pl(0.44, 0.56, 0.71, 0.93, 2.6 * k, undefined, 4)]), pl(-1, 0.16, 0.3, 0.62, 2.6 * k, undefined, 4), pl(0.84, 2, 0.3, 0.62, 2.6 * k, undefined, 4),
@@ -267,8 +277,22 @@ function crest(c: Ctx, sp: number): Solid {
 }
 const lerp3 = (a: V3, b: V3, t: number): [number, number] => [lerp(a[1], b[1], t), lerp(a[2], b[2], t)];
 
-/** Plate definition for every piece except the crest. */
+/** The pattern a piece is drawn on. Its scale does not change when only the outline is pulled. */
+export function flatFor(rig: Rig, r: Recipe, id: PartId): Flat {
+  const c = cfg(r, id), p = plateFor(rig, r, id);
+  return flatten(p, c.top || c.low ? plateFor(rig, { ...r, parts: { ...r.parts, [id]: { ...c, top: undefined, low: undefined } } }, id) : p);
+}
+/** Plate definition for every piece except the crest, with whatever was drawn on it. */
 export function specFor(rig: Rig, r: Recipe, id: PartId): PatchSpec {
+  const p = plateFor(rig, r, id), l = cfg(r, id).marks;
+  if (!l?.length || id === 'visor') return p;
+  const F = flatFor(rig, r, id), { W, H } = F;
+  return { ...p, features: [...p.features, ...l.map((m): Feature => {
+    const q = reach(m), one = (x: number) => F.near(x, m.y, q + 3 / W, (q * W + 3) / H), D = distance(m, W, H);
+    return { k: 'mark', d: (s, t) => D(...F.at(s, t)), up: m.up, bevel: m.bevel, zone: m.zone >= 0 && !m.hole ? ZONES[m.zone] : undefined, hole: m.hole, box: m.twin ? [...one(m.x), ...one(1 - m.x)] : one(m.x), corners: corners(m, W, H).map(([u, v]) => F.inv(u, v)) };
+  })] };
+}
+function plateFor(rig: Rig, r: Recipe, id: PartId): PatchSpec {
   const c = ctxFor(rig, r, id), { seg, joint: j, torsoLen: L } = rig, pad = r.pad + c.room, wall = r.wall, B = c.bulk;
   const out = (surf: PatchSpec['surf'], off: PatchSpec['off'], f: (W: number, H: number) => Feature[]): PatchSpec => {
     const { W, H } = patchSize(surf);
@@ -284,7 +308,7 @@ export function specFor(rig: Rig, r: Recipe, id: PartId): PatchSpec {
     }
     case 'gorget': {
       const surf = tube(c, { seg: seg.torso, y0: 0.978 * L, y1: 1.1 * L, mid: 0, span: 322, low: (s) => -4 - pk(s, 1) - 14 * Math.exp(-(((s - 0.5) / 0.16) ** 2)), top: (s) => 4 - 8 * tri(s) });
-      return out(surf, (_, t) => Math.max(5, pad * 0.6) + 5 * t * t + B * 3, (W, H) => [{ k: 'rim', w: 5, h: 1.6 * c.k, zone: c.st === 'exo' ? 'secondary' : 'trim', sides: 'bt' }, ...(c.st === 'lamellar' || c.st === 'chitin' ? [{ k: 'lames', t0: 0.1, t1: 0.88, n: 2, h: 3 * c.k } as Feature] : []), ...(c.st === 'vanguard' ? duo(0.16, 0.42, 0.24, 0.72, 2 * c.k, undefined, 3) : []), ...slots(W, H, [0.5], 27)]);
+      return out(surf, (_, t) => Math.max(5, pad * 0.6) + 5 * t * t + B * 3, (W, H) => [...(c.st === 'plain' ? [] : [{ k: 'rim', w: 5, h: 1.6 * c.k, zone: c.st === 'exo' ? 'secondary' : 'trim', sides: 'bt' } as Feature]), ...(c.st === 'lamellar' || c.st === 'chitin' ? [{ k: 'lames', t0: 0.1, t1: 0.88, n: 2, h: 3 * c.k } as Feature] : []), ...(c.st === 'vanguard' ? duo(0.16, 0.42, 0.24, 0.72, 2 * c.k, undefined, 3) : []), ...slots(W, H, [0.5], 27)]);
     }
     case 'chest': {
       const surf = tube(c, {
@@ -302,7 +326,7 @@ export function specFor(rig: Rig, r: Recipe, id: PartId): PatchSpec {
     }
     case 'abdomen': {
       const surf = tube(c, { seg: seg.torso, y0: 0.3 * L, y1: 0.585 * L, mid: 0, span: (t) => lerp(168, 150, t), low: (s) => 4 - pk(s, 0.6) });
-      return out(surf, () => pad * 0.75, (W, H) => [...(c.st === 'exo' || c.st === 'vanguard' ? [{ k: 'lames', t0: 0.03, t1: 0.7, n: 3, h: 3.2 * c.k, band: 'secondary' } as Feature, pl(0.42, 0.58, 0.05, 0.66, 2 * c.k, 'secondary', 3)] : [{ k: 'lames', t0: 0.02, t1: 0.74, n: 4, h: 4 * c.k, band: c.st === 'lamellar' ? 'secondary' : 'trim' } as Feature]), ...slots(W, H, [0.4], 42)]);
+      return out(surf, () => pad * 0.75, (W, H) => [...(c.st === 'plain' ? [] : c.st === 'exo' || c.st === 'vanguard' ? [{ k: 'lames', t0: 0.03, t1: 0.7, n: 3, h: 3.2 * c.k, band: 'secondary' } as Feature, pl(0.42, 0.58, 0.05, 0.66, 2 * c.k, 'secondary', 3)] : [{ k: 'lames', t0: 0.02, t1: 0.74, n: 4, h: 4 * c.k, band: c.st === 'lamellar' ? 'secondary' : 'trim' } as Feature]), ...slots(W, H, [0.4], 42)]);
     }
     case 'belt': {
       const surf = tube({ ...c, chev: 0 }, { seg: seg.torso, y0: 0.14 * L, y1: 0.255 * L, mid: 0, span: 316, low: (s) => -pk(s, 0.7) * Math.exp(-(((s - 0.5) / 0.12) ** 2)) });
@@ -311,7 +335,7 @@ export function specFor(rig: Rig, r: Recipe, id: PartId): PatchSpec {
     case 'pauldron': {
       const R = rig.deltoidR + pad * 0.85, g = 1 + 0.16 * B;
       const surf = dome(c, { c: [-6, 7, 0], dir: [1, 0, 0], rx: R * 1.1 * g, ry: R * 1.08 * g, rs: R * 1.16 * g, up: 96, down: 0, drop: 0.34 * j.upperArm, side: 82 });
-      return out(surf, (s, t) => 2 + c.peak * 0.45 * (1 - smooth(t / 0.45)) * tri(s) + 9 * B * (1 - t), () => cap(c, true));
+      return out(surf, (s, t) => 2 + (9 + c.peak * 0.45 * tri(s)) * (1 - smooth(t / 0.45)) + 9 * B * (1 - t), () => cap(c, true));
     }
     case 'upperarm': {
       const surf = tube(c, { seg: seg.arm, y0: -0.84 * j.upperArm, y1: -0.36 * j.upperArm, mid: 96, span: 226, low: (s) => 34 * crook(s, 0.1) - pk(s, 0.5), top: (s) => pk(s, 0.4) });
@@ -348,8 +372,14 @@ export function specFor(rig: Rig, r: Recipe, id: PartId): PatchSpec {
       return out(surf, (s, t) => pad * 0.75 + (3 + 5 * B) * smooth((t - 0.6) / 0.4) + 9 * smooth((0.28 - t) / 0.28) + B * 7 * bump(s, t), (W, H) => [...limb(c, true), ...slots(W, H, [0.2, 0.76])]);
     }
     case 'boot': {
-      const F = rig.body.m.foot, surf = tube({ ...c, chev: c.chev * 0.6 }, { seg: seg.foot, y0: -0.734 * F, y1: -0.02 * F, mid: 0, span: (t) => lerp(214, 196, t), top: (s) => 26 * (1 - tri(s)) });
-      return out(surf, (_, t) => 5 + 4 * smooth((t - 0.7) / 0.3), () => [{ k: 'lames', t0: 0.34, t1: 0.96, n: c.st === 'exo' ? 2 : 4, h: 3 * c.k, band: c.st === 'paladin' || c.st === 'chitin' ? 'trim' : 'secondary' }, pl(-1, 2, 0.02, 0.3, 2 * c.k, c.st === 'exo' ? 'secondary' : undefined, 3)]);
+      const F = rig.body.m.foot, open = tube({ ...c, chev: c.chev * 0.6 }, { seg: seg.foot, y0: -0.735 * F, y1: -0.02 * F, mid: 0, span: (t) => lerp(214, 196, t), top: (s) => 26 * (1 - tri(s)) });
+      // The foot ends in a small blunt ring. The rows bunch up towards it and then close it like a toe cap.
+      const surf: typeof open = (s, t) => {
+        if (t >= 0.16) return open(s, t);
+        if (t >= 0.04) return open(s, 0.16 * (1 - Math.cos(((t - 0.04) / 0.12) * (Math.PI / 2))));
+        const f = 0.06 + 0.94 * (t / 0.04), p = open(s, 0), l = open(0, 0), r = open(1, 0); return [lerp((l[0] + r[0]) / 2, p[0], f), p[1] - 2 * (1 - f), lerp((l[2] + r[2]) / 2, p[2], f)];
+      };
+      return out(surf, (_, t) => 5 + 4 * smooth((t - 0.7) / 0.3), () => (c.st === 'plain' ? [] : [{ k: 'lames', t0: 0.34, t1: 0.96, n: c.st === 'exo' ? 2 : 4, h: 3 * c.k, band: c.st === 'paladin' || c.st === 'chitin' ? 'trim' : 'secondary' }, pl(-1, 2, 0.1, 0.3, 2 * c.k, c.st === 'exo' ? 'secondary' : undefined, 3)]));
     }
     default: throw new Error(`No plate for ${id}`);
   }
@@ -357,21 +387,37 @@ export function specFor(rig: Rig, r: Recipe, id: PartId): PatchSpec {
 
 export interface Built { key: string; id: PartId; side: Side; bone: string; solid: Solid }
 
-export function buildPart(rig: Rig, r: Recipe, id: PartId, spacing: number): Solid {
+const reports = new WeakMap<Solid, FitReport>();
+export const reportOf = (s: Solid) => reports.get(s);
+/** A brought-along file bent to the body, or null when this device does not have it. */
+function fromFile(rig: Rig, r: Recipe, id: PartId, right: boolean): Solid | null {
+  const c = cfg(r, id), f = right ? c.fileR : c.file, raw = f && getRaw(f.id);
+  if (!f || !raw) return null;
+  const { solid, report } = fitFile(rig, r, id, f, raw, plainPlate(rig, r, id), { w: c.w ?? 1, d: c.d ?? 1, l: c.l ?? 1, room: c.room ?? 0 });
+  reports.set(solid, report); return solid;
+}
+/** The plate Suitwright would make here: the yardstick a file is laid against. */
+export function plainPlate(rig: Rig, r: Recipe, id: PartId): Solid {
+  const q: Recipe = { ...r, style: 'plain', crest: r.crest === 'none' ? 'fin' : r.crest, bulk: 0.2, point: 0, parts: {} };
+  return id === 'crest' ? crest(ctxFor(rig, q, 'helm'), 18) : buildPatch(plateFor(rig, q, id), 18);
+}
+export function buildPart(rig: Rig, r: Recipe, id: PartId, spacing: number, right = false): Solid {
+  const own = fromFile(rig, r, id, right) ?? (right ? fromFile(rig, r, id, false) : null);
+  if (own) return own;
   return id === 'crest' ? crest(ctxFor(rig, r, 'helm'), spacing) : buildPatch(specFor(rig, r, id), spacing);
 }
 
 export function activeParts(r: Recipe): PartId[] {
   const openFace = (cfg(r, 'helm').style ?? r.style) === 'lamellar';
-  return PART_IDS.filter((p) => isOn(r, p) && !(p === 'visor' && (openFace || !isOn(r, 'helm'))));
+  return PART_IDS.filter((p) => (isOn(r, p) || (p === 'crest' && !!cfg(r, p).file && cfg(r, p).on)) && !(p === 'visor' && (openFace || !isOn(r, 'helm'))));
 }
 
 export function buildSuit(body: Body, r: Recipe, spacing = 8, only?: PartId[]): Built[] {
   const rig = rigFor(body), out: Built[] = [];
   for (const id of only ?? activeParts(r)) {
-    const d = PARTS[id], solid = buildPart(rig, r, id, spacing);
+    const d = PARTS[id], solid = buildPart(rig, r, id, spacing), other = d.lr && cfg(r, id).fileR ? buildPart(rig, r, id, spacing, true) : solid;
     if (!d.lr) out.push({ key: id, id, side: 'C', bone: d.bone, solid });
-    else out.push({ key: id + 'L', id, side: 'L', bone: d.bone + 'L', solid }, { key: id + 'R', id, side: 'R', bone: d.bone + 'R', solid: mirror(solid) });
+    else out.push({ key: id + 'L', id, side: 'L', bone: d.bone + 'L', solid }, { key: id + 'R', id, side: 'R', bone: d.bone + 'R', solid: mirror(other) });
   }
   return out;
 }

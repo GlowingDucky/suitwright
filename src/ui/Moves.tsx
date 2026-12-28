@@ -10,7 +10,7 @@ export function Moves({ stage, name, onPlay }: { stage: RefObject<Stage | null>;
   useEffect(() => { const s = stage.current; if (s) s.onMove = setOn; return () => { if (s) s.onMove = undefined; }; }, [open]);
   useEffect(() => { if (!open) return; const f = (e: PointerEvent) => { if (!box.current?.contains(e.target as Node) && (e.target as HTMLElement).tagName !== 'CANVAS') setOpen(false); }, k = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false); }; addEventListener('pointerdown', f); addEventListener('keydown', k); return () => { removeEventListener('pointerdown', f); removeEventListener('keydown', k); }; }, [open]);
   const play = (id: string) => { onPlay?.(); if (on === id) { stage.current?.play('idle'); return; } last.current = id; const s = stage.current; if (s) { s.onMove = setOn; s.play(id); } };
-  const save = async () => { setFilm(true); const r = await stage.current?.film(last.current).catch(() => null); setFilm(false); if (!r) { say('This browser cannot record video'); return; } say((await saveFile(`${name} ${CLIPS.find((c) => c.id === last.current)!.name}.${r.ext}`, new Uint8Array(await r.blob.arrayBuffer()), r.blob.type)) ? 'Clip saved' : 'The clip was not saved'); };
+  const save = async () => { setFilm(true); const r = await stage.current?.film(last.current).catch((e) => { console.error(e); return null; }); setFilm(false); if (!r) { say('This browser cannot record video'); return; } say((await saveFile(`${name} ${CLIPS.find((c) => c.id === last.current)!.name}.${r.ext}`, new Uint8Array(await r.blob.arrayBuffer()), r.blob.type)) ? 'Clip saved' : 'The clip was not saved'); };
   return (
     <div className="moves-menu" ref={box}>
       {open && <div className="moves-pop" role="menu" aria-label="Moves">

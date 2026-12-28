@@ -15,7 +15,8 @@ export type Feature =
   | { k: 'ridge'; s: number; w: number; h: number }
   | { k: 'flutes'; s0: number; s1: number; t0: number; t1: number; n: number; h: number }
   | { k: 'rim'; w: number; h: number; zone?: Zone; sides?: string }
-  | { k: 'hole'; s0: number; s1: number; t0: number; t1: number };
+  | { k: 'hole'; s0: number; s1: number; t0: number; t1: number }
+  | { k: 'mark'; d: (s: number, t: number) => number; up: number; bevel: number; zone?: Zone; hole?: boolean; box: [number, number, number, number][]; corners?: [number, number][] };
 
 export interface PatchSpec {
   surf: (s: number, t: number) => V3;
@@ -49,6 +50,7 @@ export function buildPatch(p: PatchSpec, spacing = 5): Solid {
   const hf: ((s: number, t: number) => number)[] = [];
   const zf: ((s: number, t: number) => number)[] = [];
   const holes: { s0: number; s1: number; t0: number; t1: number }[] = [];
+  const marks: Extract<Feature, { k: 'mark' }>[] = [];
   const inside = (f: { s0: number; s1: number; t0: number; t1: number }) => (s: number, t: number) => s > f.s0 && s < f.s1 && t > f.t0 && t < f.t1;
 
   for (const f of p.features) {
@@ -100,67 +102,112 @@ export function buildPatch(p: PatchSpec, spacing = 5): Solid {
       if (l) S(ws - bs, ws); if (r) S(1 - ws, 1 - ws + bs); if (bo) T(wt - bt, wt); if (to) T(1 - wt, 1 - wt + bt);
       hf.push((s, t) => f.h * Math.max(l ? ramp(ws - s, bs) : 0, r ? ramp(s - 1 + ws, bs) : 0, bo ? ramp(wt - t, bt) : 0, to ? ramp(t - 1 + wt, bt) : 0));
       if (f.zone) { const z = Z[f.zone]; zf.push((s, t) => ((l && s < ws) || (r && s > 1 - ws) || (bo && t < wt) || (to && t > 1 - wt) ? z : -1)); }
+    } else if (f.k === 'mark') {
+      // On a closed tube a shape may run across the seam, so its distance repeats every turn.
+      const f0 = f, m = p.closed ? { ...f, d: (s: number, t: number) => Math.min(f0.d(s, t), f0.d(s - 1, t), f0.d(s + 1, t)) } : f;
+      marks.push(m);
+      if (!f.hole) hf.push((s, t) => m.up * ramp(-m.d(s, t), m.bevel));
+      if (f.zone) { const z = Z[f.zone]; zf.push((s, t) => (m.d(s, t) < 0 ? z : -1)); }
     } else {
       S(f.s0, f.s1); T(f.t0, f.t1);
       holes.push(f);
     }
   }
 
+  // Drawn shapes get a finer grid under them, so their outline can follow a curve.
+  const fixedS = new Set(sl), fixedT = new Set(tl);
+  if (marks.length) {
+    let fine = Math.max(1.5, Math.min(3.4, spacing * 0.42));
+    for (const [list, L, a] of [[sl, W, 0], [tl, H, 2]] as const) {
+      const span = marks.flatMap((m) => m.box.map((b) => [Math.max(0, b[a]), Math.min(1, b[a + 1])])).filter(([x, y]) => y > x), len = Math.min(1, span.reduce((q, [x, y]) => q + y - x, 0)) * L;
+      const step = Math.max(fine, len / 230) / L, done: [number, number][] = [];
+      for (const [x, y] of span) for (let i = Math.floor(x / step); i <= Math.ceil(y / step); i++) { const v = i * step; if (v > 0 && v < 1 && !done.some(([p, q]) => v >= p && v <= q)) list.push(v); if (i === Math.ceil(y / step)) done.push([x, y]); }
+    }
+  }
   const ss = lines(sl, spacing / W, 0.25 / W), ts = lines(tl, spacing / H, 0.25 / H);
   if (p.closed) ss.pop();
   const nS = ss.length, nT = ts.length, cS = p.closed ? nS : nS - 1, cT = nT - 1;
 
-  const N = nS * nT, pts = new Float32Array(N * 3), nrm = new Float32Array(N * 3), out = new Float32Array(N * 3);
-  const e = 1e-3, minWall = Math.min(p.thick, 1.6);
-  for (let j = 0; j < nT; j++) {
-    const t = ts[j], polar = p.pole && j === nT - 1;
-    for (let i = 0; i < nS; i++) {
-      const s = polar ? 0 : ss[i];
-      const b = p.surf(s, t);
-      let n: V3;
-      if (polar) n = [0, 1, 0];
-      else {
-        const s0 = p.closed ? s - e : Math.max(0, s - e), s1 = p.closed ? s + e : Math.min(1, s + e);
-        const t0 = Math.max(0, t - e), t1 = Math.min(1, t + e);
-        n = norm(cross(sub(p.surf(s1, t), p.surf(s0, t)), sub(p.surf(s, t1), p.surf(s, t0))));
-      }
-      let h = 0;
-      for (const f of hf) h += f(s, t);
-      const o = p.off(s, t), q = add(b, mul(n, o)), w = add(b, mul(n, o + Math.max(minWall, p.thick + h)));
-      const k = (j * nS + i) * 3;
-      pts.set(q, k); nrm.set(n, k); out.set(w, k);
-    }
-  }
-
-  const keep = new Uint8Array(cS * cT).fill(1), cz = new Uint8Array(cS * cT).fill(Z[p.base ?? 'primary']);
-  for (let j = 0; j < cT; j++)
-    for (let i = 0; i < cS; i++) {
-      const s = (ss[i] + (i + 1 < nS ? ss[i + 1] : 1)) / 2, t = (ts[j] + ts[j + 1]) / 2, c = j * cS + i;
-      for (const h of holes) if (s > h.s0 && s < h.s1 && t > h.t0 && t < h.t1) keep[c] = 0;
-      for (const f of zf) { const z = f(s, t); if (z >= 0) cz[c] = z; }
-    }
+  const N0 = nS * nT, sv: number[] = [], tv: number[] = [], keep = new Uint8Array(cS * cT).fill(1), base = Z[p.base ?? 'primary'];
+  for (let j = 0; j < nT; j++) for (let i = 0; i < nS; i++) { sv.push(ss[i]); tv.push(ts[j]); }
+  const polar = (v: number) => !!p.pole && v >= N0 - nS && v < N0;
+  const inHole = (s: number, t: number) => holes.some((h) => s > h.s0 && s < h.s1 && t > h.t0 && t < h.t1);
+  const paint = (s: number, t: number) => { let q = base; for (const f of zf) { const z = f(s, t); if (z >= 0) q = z; } return q; };
 
   // Outer vertices first, then inner. The pole row collapses to its first vertex.
   const V = (i: number, j: number) => (p.pole && j === nT - 1 ? j * nS : j * nS + (i % nS));
   const idx: number[] = [], zone: number[] = [];
   const tri = (a: number, b: number, c: number, z: number) => { if (a !== b && b !== c && a !== c) { idx.push(a, b, c); zone.push(z); } };
-  const K = (i: number, j: number) => {
-    if (j < 0 || j >= cT) return 0;
-    if (p.closed) i = (i + cS) % cS;
-    return i < 0 || i >= cS ? 0 : keep[j * cS + i];
-  };
-  for (let j = 0; j < cT; j++)
-    for (let i = 0; i < cS; i++) {
-      if (!K(i, j)) continue;
-      const z = cz[j * cS + i], a = V(i, j), b = V(i + 1, j), c = V(i, j + 1), d = V(i + 1, j + 1);
-      tri(a, b, d, z); tri(a, d, c, z);
-      tri(a + N, d + N, b + N, 1); tri(a + N, c + N, d + N, 1);
-      const wall = (x: number, y: number) => { tri(x, y, y + N, z); tri(x, y + N, x + N, z); };
-      if (!K(i - 1, j)) wall(a, c);
-      if (!K(i + 1, j)) wall(d, b);
-      if (!K(i, j - 1)) wall(b, a);
-      if (!K(i, j + 1) && !(p.pole && j === cT - 1)) wall(c, d);
+  let N = N0;
+  if (!marks.length) {
+    const K = (i: number, j: number) => {
+      if (j < 0 || j >= cT) return 0;
+      if (p.closed) i = (i + cS) % cS;
+      return i < 0 || i >= cS ? 0 : keep[j * cS + i];
+    };
+    const mid = (i: number) => (ss[i] + (i + 1 < nS ? ss[i + 1] : 1)) / 2;
+    for (let j = 0; j < cT; j++) for (let i = 0; i < cS; i++) if (inHole(mid(i), (ts[j] + ts[j + 1]) / 2)) keep[j * cS + i] = 0;
+    for (let j = 0; j < cT; j++)
+      for (let i = 0; i < cS; i++) {
+        if (!K(i, j)) continue;
+        const z = paint(mid(i), (ts[j] + ts[j + 1]) / 2), a = V(i, j), b = V(i + 1, j), c = V(i, j + 1), d = V(i + 1, j + 1);
+        tri(a, b, d, z); tri(a, d, c, z);
+        tri(a + N, d + N, b + N, 1); tri(a + N, c + N, d + N, 1);
+        const wall = (x: number, y: number) => { tri(x, y, y + N, z); tri(x, y + N, x + N, z); };
+        if (!K(i - 1, j)) wall(a, c);
+        if (!K(i + 1, j)) wall(d, b);
+        if (!K(i, j - 1)) wall(b, a);
+        if (!K(i, j + 1) && !(p.pole && j === cT - 1)) wall(c, d);
+      }
+  } else {
+    let T3: number[] = [], C: number[] = [];
+    for (let j = 0; j < cT; j++) for (let i = 0; i < cS; i++) {
+      const a = V(i, j), b = V(i + 1, j), c = V(i, j + 1), d = V(i + 1, j + 1), k = j * cS + i;
+      T3.push(a, b, d); C.push(k); if (c !== d) { T3.push(a, d, c); C.push(k); }
     }
+    const S1 = new Set([...fixedS].map((v) => Math.round(v * 1e7))), S2 = new Set([...fixedT].map((v) => Math.round(v * 1e7)));
+    const own: boolean[] = sv.map((s, v) => { const i = v % nS, j = (v / nS) | 0; return j === 0 || j === nT - 1 || (!p.closed && (i === 0 || i === nS - 1)) || S1.has(Math.round(s * 1e7)) || S2.has(Math.round(tv[v] * 1e7)); });
+    // Sharp corners pull the nearest grid point onto them.
+    for (const m of marks) for (const [s, t] of m.corners ?? []) {
+      if (s <= 0 || s >= 1 || t <= 0 || t >= 1) continue;
+      const near = (l: number[], x: number) => { let b = 0; for (let i = 1; i < l.length; i++) if (Math.abs(l[i] - x) < Math.abs(l[b] - x)) b = i; return b; }, v = near(ts, t) * nS + near(ss, s);
+      if (!own[v]) { sv[v] = s; tv[v] = t; own[v] = true; }
+    }
+    for (const m of marks) for (const lift of m.hole || !m.up ? [0] : [0, m.bevel]) {
+      const r = carve(T3, C, sv, tv, own, polar, (s, t) => m.d(s, t) + lift, m.box, W, H, !!p.closed); T3 = r[0]; C = r[1];
+    }
+    const zs: number[] = [], K3: number[] = [];
+    for (let q = 0; q < C.length; q++) {
+      const v = [T3[q * 3], T3[q * 3 + 1], T3[q * 3 + 2]], [s, t] = centre(v, sv, tv, polar, !!p.closed);
+      if (inHole(s, t) || marks.some((m) => m.hole && m.d(s, t) < 0)) { keep[C[q]] = 0; continue; }
+      K3.push(...v); zs.push(paint(s, t));
+    }
+    part(K3, sv, tv);
+    N = sv.length;
+    const far = N + 1, has = new Set<number>();
+    for (let q = 0; q < K3.length; q += 3) for (let k = 0; k < 3; k++) has.add(K3[q + k] * far + K3[q + ((k + 1) % 3)]);
+    for (let q = 0; q < zs.length; q++) {
+      const a = K3[q * 3], b = K3[q * 3 + 1], c = K3[q * 3 + 2], z = zs[q];
+      tri(a, b, c, z); tri(a + N, c + N, b + N, 1);
+      for (const [x, y] of [[a, b], [b, c], [c, a]]) if (!has.has(y * far + x)) { tri(y, x, x + N, z); tri(y, x + N, y + N, z); }
+    }
+  }
+
+  const pts = new Float32Array(N * 3), nrm = new Float32Array(N * 3), out = new Float32Array(N * 3), e = 1e-3, minWall = Math.min(p.thick, 1.6);
+  for (let v = 0; v < N; v++) {
+    const top = polar(v), s = top ? 0 : sv[v], t = tv[v], b = p.surf(s, t);
+    let n: V3;
+    if (top) n = [0, 1, 0];
+    else {
+      const s0 = p.closed ? s - e : Math.max(0, s - e), s1 = p.closed ? s + e : Math.min(1, s + e);
+      const t0 = Math.max(0, t - e), t1 = Math.min(1, t + e);
+      n = norm(cross(sub(p.surf(s1, t), p.surf(s0, t)), sub(p.surf(s, t1), p.surf(s, t0))));
+    }
+    let h = 0;
+    for (const f of hf) h += f(s, t);
+    const o = p.off(s, t);
+    pts.set(add(b, mul(n, o)), v * 3); nrm.set(n, v * 3); out.set(add(b, mul(n, o + Math.max(minWall, p.thick + h))), v * 3);
+  }
 
   const remap = new Int32Array(N * 2).fill(-1), pos: number[] = [];
   for (let q = 0; q < idx.length; q++) {
@@ -174,8 +221,82 @@ export function buildPatch(p: PatchSpec, spacing = 5): Solid {
   }
   return {
     pos: new Float32Array(pos), idx: new Uint32Array(idx), zone: new Uint8Array(zone),
-    grid: { nS, nT, closed: !!p.closed, pts, nrm, keep },
+    grid: { nS, nT, closed: !!p.closed, pts: N > N0 ? pts.slice(0, N0 * 3) : pts, nrm: N > N0 ? nrm.slice(0, N0 * 3) : nrm, keep },
   };
+}
+
+/** Middle of a triangle on the (s, t) sheet, aware of the seam and of the pole, which has no s of its own. */
+function centre(v: number[], sv: number[], tv: number[], polar: (v: number) => boolean, closed: boolean): [number, number] {
+  let hi = 0, s = 0, n = 0;
+  for (const a of v) if (!polar(a)) hi = Math.max(hi, sv[a]);
+  for (const a of v) if (!polar(a)) { s += closed && hi - sv[a] > 0.5 ? sv[a] + 1 : sv[a]; n++; }
+  return [s / n, (tv[v[0]] + tv[v[1]] + tv[v[2]]) / 3];
+}
+
+/** Splits triangles along the line where `d` is zero, so an outline is made of real edges. Adds the new points to sv and tv. */
+function carve(T: number[], C: number[], sv: number[], tv: number[], own: boolean[], polar: (v: number) => boolean, d: (s: number, t: number) => number, box: [number, number, number, number][], W: number, H: number, closed: boolean): [number[], number[]] {
+  const near = (v: number) => { const t = tv[v]; return box.some((b) => t > b[2] && t < b[3] && [0, -1, 1].some((o) => (o === 0 || closed) && sv[v] + o > b[0] && sv[v] + o < b[1])); };
+  const val = new Map<number, number>(), room = new Map<number, number>(), hit: number[] = [], nT: number[] = [], nC: number[] = [];
+  const gap = (a: number, b: number) => { let x = Math.abs(sv[a] - sv[b]); if (closed && x > 0.5) x = 1 - x; if (polar(a) || polar(b)) x = 0; return Math.hypot(x * W, (tv[a] - tv[b]) * H); };
+  for (let q = 0; q < C.length; q++) {
+    const a = T[q * 3], b = T[q * 3 + 1], c = T[q * 3 + 2];
+    if (!near(a) && !near(b) && !near(c)) { nT.push(a, b, c); nC.push(C[q]); continue; }
+    hit.push(q);
+    for (const [x, y] of [[a, b], [b, c], [c, a]]) { const l = gap(x, y); room.set(x, Math.min(room.get(x) ?? 1e9, l)); room.set(y, Math.min(room.get(y) ?? 1e9, l)); }
+  }
+  for (const [v, r] of room) {
+    let x = d(polar(v) ? 0.5 : sv[v], tv[v]);
+    if (!own[v] && Math.abs(x) < r * 0.28) {
+      const q = 0.1, gx = (d(sv[v] + q / W, tv[v]) - d(sv[v] - q / W, tv[v])) / (2 * q), gy = (d(sv[v], tv[v] + q / H) - d(sv[v], tv[v] - q / H)) / (2 * q), g = gx * gx + gy * gy;
+      if (g > 0.05) {
+        const s = sv[v] - (x * gx) / g / W, t = tv[v] - (x * gy) / g / H;
+        if (t > 0 && t < 1 && s > 0 && s < 1 && Math.hypot((s - sv[v]) * W, (t - tv[v]) * H) < r * 0.34) { sv[v] = s; tv[v] = t; own[v] = true; x = 0; }
+      }
+    }
+    val.set(v, Math.abs(x) < 2e-3 ? 0 : x);
+  }
+  const made = new Map<number, number>();
+  const cross0 = (a: number, b: number) => {
+    if (a > b) [a, b] = [b, a];
+    const key = a * 1e7 + b, was = made.get(key); if (was !== undefined) return was;
+    let sa = sv[a], sb = sv[b]; if (polar(a)) sa = sb; if (polar(b)) sb = sa;
+    if (closed && Math.abs(sa - sb) > 0.5) { if (sa < sb) sa += 1; else sb += 1; }
+    const fa = val.get(a)!, fb = val.get(b)!; let lo = 0, hi = 1, x = fa / (fa - fb);
+    for (let i = 0; i < 12; i++) {
+      const y = d(sa + (sb - sa) * x, tv[a] + (tv[b] - tv[a]) * x); if (Math.abs(y) < 1e-3) break;
+      if (y > 0 === fa > 0) lo = x; else hi = x; x = (lo + hi) / 2;
+    }
+    x = Math.min(0.97, Math.max(0.03, x));
+    let s = sa + (sb - sa) * x; if (closed && s >= 1) s -= 1;
+    const v = sv.length; sv.push(s); tv.push(tv[a] + (tv[b] - tv[a]) * x); own.push(true); made.set(key, v); return v;
+  };
+  for (const q of hit) {
+    const v = [T[q * 3], T[q * 3 + 1], T[q * 3 + 2]], f = v.map((a) => Math.sign(val.get(a)!)), put = (a: number, b: number, c: number) => { nT.push(a, b, c); nC.push(C[q]); };
+    if (!(f.includes(1) && f.includes(-1))) { put(v[0], v[1], v[2]); continue; }
+    const z = f.indexOf(0);
+    if (z >= 0) { const a = v[z], b = v[(z + 1) % 3], c = v[(z + 2) % 3], m = cross0(b, c); put(a, b, m); put(a, m, c); continue; }
+    const k = f.findIndex((x, i) => x !== f[(i + 1) % 3] && x !== f[(i + 2) % 3]), a = v[k], b = v[(k + 1) % 3], c = v[(k + 2) % 3], x = cross0(a, b), y = cross0(c, a);
+    put(a, x, y); if (gap(x, c) < gap(b, y)) { put(x, b, c); put(x, c, y); } else { put(x, b, y); put(b, c, y); }
+  }
+  return [nT, nC];
+}
+
+/** Where two parts of a plate meet in a single point, each gets a point of its own. */
+function part(T: number[], sv: number[], tv: number[]) {
+  const far = sv.length + 1, at = new Map<number, number>(), rim = new Map<number, number>();
+  for (let i = 0; i < T.length; i++) { const q = i - (i % 3); at.set(T[i] * far + T[q + ((i + 1) % 3)], q); }
+  for (const k of at.keys()) { const a = Math.floor(k / far), b = k % far; if (!at.has(b * far + a)) rim.set(a, (rim.get(a) ?? 0) + 1); }
+  const round = new Map<number, number[]>();
+  for (let i = 0; i < T.length; i++) if ((rim.get(T[i]) ?? 0) > 1) { const l = round.get(T[i]); l ? l.push(i - (i % 3)) : round.set(T[i], [i - (i % 3)]); }
+  for (const [v, l] of round) {
+    const left = new Set(l), fans: number[][] = [];
+    while (left.size) {
+      const fan: number[] = [], todo = [left.values().next().value!]; left.delete(todo[0]);
+      while (todo.length) { const q = todo.pop()!; fan.push(q); for (const o of left) { const share = [0, 1, 2].filter((k) => T[o + k] !== v && [T[q], T[q + 1], T[q + 2]].includes(T[o + k])).length; if (share) { left.delete(o); todo.push(o); } } }
+      fans.push(fan);
+    }
+    for (const fan of fans.slice(1)) { const n = sv.length; sv.push(sv[v]); tv.push(tv[v]); for (const q of fan) for (let k = 0; k < 3; k++) if (T[q + k] === v) T[q + k] = n; }
+  }
 }
 
 /** Sorted unique grid lines with long gaps filled in. */
@@ -264,7 +385,7 @@ export function openEdges(s: { idx: ArrayLike<number> }) {
   return n;
 }
 
-export interface DrawMesh { pos: Float32Array; nrm: Float32Array; /** Above 0 on outside edges, where paint chips. Below 0 in corners, where dirt sits. */ edge: Float32Array; groups: { start: number; count: number; zone: number }[] }
+export interface DrawMesh { pos: Float32Array; nrm: Float32Array; /** Above 0 on outside edges, where paint chips. Below 0 in corners, where dirt sits. */ edge: Float32Array; /** Source triangle of every drawn triangle. */ from: Uint32Array; groups: { start: number; count: number; zone: number }[] }
 
 /** Unindexed triangles sorted by colour zone, smooth across gentle bends and hard across creases. */
 export function toDraw(s: Solid, crease = 34): DrawMesh {
@@ -295,13 +416,14 @@ export function toDraw(s: Solid, crease = 34): DrawMesh {
     }
     curve[v] = n ? c / n : 0;
   }
-  const cos = Math.cos((crease * Math.PI) / 180), oe = new Float32Array(nt * 3);
+  const cos = Math.cos((crease * Math.PI) / 180), oe = new Float32Array(nt * 3), of = new Uint32Array(nt);
   const op = new Float32Array(nt * 9), on = new Float32Array(nt * 9), groups: DrawMesh['groups'] = [];
   let w = 0;
   for (let z = 0; z < ZONES.length; z++) {
     const start = w / 3;
     for (let i = 0; i < nt; i++) {
       if (zone[i] !== z) continue;
+      of[w / 9] = i;
       const fx = un[i * 3], fy = un[i * 3 + 1], fz = un[i * 3 + 2];
       for (let k = 0; k < 3; k++) {
         const v = idx[i * 3 + k];
@@ -318,7 +440,7 @@ export function toDraw(s: Solid, crease = 34): DrawMesh {
     }
     if (w / 3 > start) groups.push({ start, count: w / 3 - start, zone: z });
   }
-  return { pos: op, nrm: on, edge: oe, groups };
+  return { pos: op, nrm: on, edge: oe, from: of, groups };
 }
 
 export const facing = (n: V3, d: V3) => dot(n, d);

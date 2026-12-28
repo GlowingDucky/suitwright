@@ -35,7 +35,7 @@ function extents(rig: Rig, r: Recipe, id: PartId): V3 {
 export function compareFit(maker: Body, me: Body, r: Recipe): RefitRow[] {
   const A = rigFor(maker), B = rigFor(me), k = me.m.height / maker.m.height;
   const done = new Set<PartId>(['visor', 'crest', 'hand', 'boot']);
-  return activeParts(r).filter((p) => !done.has(p)).map((id) => {
+  return activeParts(r).filter((p) => !done.has(p) && !r.parts[p]?.file).map((id) => {
     const a = extents(A, r, id), b = extents(B, r, id), pad = r.pad * (id === 'helm' ? 1.5 : 0.9);
     let naive = Infinity;
     for (const [seg, y] of GRIP[id] ?? []) naive = Math.min(naive, k * (A.seg[seg].girth(y(A)) / (2 * Math.PI) + pad) - B.seg[seg].girth(y(B)) / (2 * Math.PI));

@@ -1,7 +1,7 @@
 import type { Manifold } from 'manifold-3d';
 import type { PartId } from './recipe';
 import type { Side } from './body';
-import { type Solid, bounds, openEdges } from './patch';
+import { type Solid, bounds, openEdges, volume as rawVolume } from './patch';
 import { PARTS } from './parts';
 import { type MF, fromManifold, toManifold } from './solid';
 import { type V3, add, cross, dot, len, mul, norm, sub } from './vec';
@@ -22,7 +22,7 @@ export interface Piece {
   rot: number[]; size: V3; support: number; fits: boolean; center: V3; shift: V3;
 }
 export interface Seam { a: string; b: string; joints: number }
-export interface CutPart { key: string; part: PartId; side: Side; pieces: Piece[]; seams: Seam[]; joints: number; closed: boolean }
+export interface CutPart { key: string; part: PartId; side: Side; pieces: Piece[]; seams: Seam[]; joints: number; closed: boolean; /** Why this plate could not be cut. */ problem?: string }
 
 const DIRS: V3[] = [];
 for (let x = -1; x <= 1; x++) for (let y = -1; y <= 1; y++) for (let z = -1; z <= 1; z++) if (x || y || z) DIRS.push(norm([x, y, z]));
@@ -205,11 +205,24 @@ function stamp(mf: MF, s: Solid, code: string, mine: (p: V3) => boolean, avoid: 
   return out;
 }
 
+const surface = (s: Solid) => { let a = 0; const p = s.pos; for (let i = 0; i < s.idx.length; i += 3) { const [x, y, z] = [s.idx[i] * 3, s.idx[i + 1] * 3, s.idx[i + 2] * 3]; a += len(cross([p[y] - p[x], p[y + 1] - p[x + 1], p[y + 2] - p[x + 2]], [p[z] - p[x], p[z + 1] - p[x + 1], p[z + 2] - p[x + 2]])) / 2; } return a; };
+/** A flat bridge to thread webbing through, glued inside pieces that came without slots. */
+export function loopSolid(mf: MF, width: number): Solid {
+  const M = mf.Manifold, a = M.cube([width + 16, 24, 2.4]), b = M.cube([width + 12, 9, 7.4]).translate([2, 7.5, 0]), c = M.cube([width + 2, 30, 3]).translate([7, -3, 2.4]), u = a.add(b), r = u.subtract(c), s = fromManifold(r, []);
+  for (const m of [a, b, c, u, r]) m.delete();
+  return s;
+}
+
 const side = (s: Side) => (s === 'C' ? '' : s);
 
 /** Cut one plate for a bed, add joints and codes, and choose how every piece lies on the plate. */
 export function cutPart(mf: MF, src: { key: string; id: PartId; side: Side; solid: Solid }, o: CutOpts): CutPart {
   const base = `${PARTS[src.id].code}${side(src.side)}`;
+  try { const t = toManifold(mf, src.solid); t.m.delete(); } catch {
+    // A file with holes or crossed walls has no inside, so nothing can be cut from it or added to it.
+    const s = src.solid, w = orient(s, o.bed), b = bounds(s.pos), v = Math.abs(rawVolume(s)), c = mul(add(b.lo, b.hi), 0.5);
+    return { key: src.key, part: src.id, side: src.side, seams: [], joints: 0, closed: false, problem: 'This file has holes in its surface, so it cannot be cut or get joints. Repair it in your slicer or in Blender and add it again.', pieces: [{ key: `${src.key}-1`, code: base, part: src.id, side: src.side, solid: s, volume: v, area: surface(s), rot: w.rot, size: w.size, support: w.support, fits: w.fits, center: c, shift: [0, 0, 0] }] };
+  }
   let result: CutPart | null = null, resultScore = Infinity;
   for (const shift of [0, 0.07, -0.07, 0.14, -0.14]) {
     const pl = plan(src.solid, o.bed, shift);

@@ -35,8 +35,12 @@ export function shopping(rig: Rig, r: Recipe, cut: CutPart[], joint: JointId): S
     if (joint === 'key' || joint === 'pin') out.push({ name: joint === 'key' ? 'Printed bow-tie keys' : 'Printed 5 × 16 mm pins', qty: String(joints), why: 'Included in your download, on one plate.' });
     if (joint !== 'magnet') out.push({ name: 'Glue for the seams', qty: '1 set', why: 'Two-part epoxy, or thick CA glue with activator.' });
   }
+  const own = rows.filter((x) => r.parts[x.id]?.file), n = own.reduce((a, x) => a + x.pieces * x.perPiece * 2, 0);
+  if (n) out.push({ name: 'Printed strap loops', qty: String(n), why: 'Files you brought have no strap slots. Glue a loop inside at both ends of each strap. Included in your download.' });
   return out;
 }
+/** How many glue-in loops the brought-along pieces need, per webbing width. */
+export const loops = (rig: Rig, r: Recipe) => [25, 40].map((w) => straps(rig, r).filter((x) => x.width === w && r.parts[x.id]?.file).reduce((a, x) => a + x.pieces * x.perPiece * 2, 0));
 
 /** Legs first, because you cannot reach them once the chest is on. */
 export const WEAR_ORDER: PartId[] = ['boot', 'shin', 'knee', 'thigh', 'belt', 'tasset', 'abdomen', 'gorget', 'chest', 'back', 'upperarm', 'elbow', 'pauldron', 'forearm', 'hand', 'helm', 'visor', 'crest'];

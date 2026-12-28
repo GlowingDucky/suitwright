@@ -1,6 +1,7 @@
 import { useEffect, useState } from 'react';
 import type { Body } from '../engine/measures';
 import { encodeRecipe, type Recipe } from '../engine/recipe';
+import { refsOf } from '../engine/import';
 import { online, publish } from '../api';
 import type { Design } from '../data/community';
 import { shareCard } from '../three/thumbs';
@@ -26,7 +27,7 @@ export function ShareDialog({ recipe, body, by, close, own }: { recipe: Recipe; 
         <div className="share-pic">{img && img !== 'x' ? <img src={img} alt={`Picture of ${recipe.name}`} /> : img ? <p className="note">The picture could not be drawn.</p> : <Busy>Drawing the picture</Busy>}</div>
         <div>
           <h3>Send a link</h3>
-          <p className="note">The whole suit is in the link, {code.length} characters. Whoever opens it gets it rebuilt on their own body. Your measurements are not in it.</p>
+          <p className="note">The whole suit is in the link, {code.length} characters. Whoever opens it gets it rebuilt on their own body. Your measurements are not in it.{refsOf(recipe).length > 0 && ' Nor are your model files: only their names, how they sit and your colours. The other person needs their own copy.'}</p>
           <div className="row"><button className="btn main" onClick={async () => app.say((await copy(link)) ? (__SINGLE__ ? 'Code copied. Paste it under the gear icon.' : 'Link copied') : 'Copying was blocked. Select the code below instead.')}><Icon n="copy" />{__SINGLE__ ? 'Copy code' : 'Copy link'}</button>
             {native && <button className="btn" onClick={() => void navigator.share({ title: recipe.name, url: link }).catch(() => undefined)}><Icon n="share" />Send</button>}
             {img.startsWith('data:') && <button className="btn" onClick={() => void saveFile(`${recipe.name}.png`, img, 'image/png')}><Icon n="down" />Picture</button>}</div>

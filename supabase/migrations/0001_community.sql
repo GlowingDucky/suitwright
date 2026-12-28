@@ -14,7 +14,7 @@ create table public.designs (
   story text not null default '' check (char_length(story) <= 600),
   tags text[] not null default '{}' check (cardinality(tags) <= 6),
   style text not null,
-  recipe jsonb not null check (pg_column_size(recipe) < 12000 and recipe ->> 'v' = '1'),
+  recipe jsonb not null check (pg_column_size(recipe) < 120000 and recipe ->> 'v' = '1'),
   remix_of uuid references public.designs on delete set null,
   maker_height int not null check (maker_height between 1200 and 2200),
   maker_body jsonb check (maker_body is null or pg_column_size(maker_body) < 4000), -- only when the maker ticks the box

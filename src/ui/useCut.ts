@@ -10,6 +10,8 @@ import { toDraw } from '../engine/patch';
 import type { PieceMesh } from '../three/stage';
 import type { Partner } from '../engine/estimate';
 import { type PrintPlan, useApp } from '../store';
+import { getRaw } from '../engine/import';
+import { useFiles } from '../files';
 import { usePartners } from './useData';
 
 interface Cuts { parts: Partial<Record<PartId, { sig: string; cut: CutPart[] }>>; left: number; error: string }
@@ -20,13 +22,13 @@ export function optsFor(id: PartId, plan: PrintPlan, printers: { id: string; cou
   const s = shops.find((p) => p.id === plan.assign[id]);
   return { bed: s?.bed ?? beds(printers.map((p) => printerOf(p).bed)), joint: plan.joint, tol: plan.tol, label: plan.label };
 }
-const sigOf = (body: Body, r: Recipe, id: PartId, o: CutOpts) => { const c = (p: PartId) => ({ ...cfg(r, p), tint: 0 }); return JSON.stringify([body.m, body.depth, body.scan ? 1 : 0, r.style, r.crest, r.bulk, r.relief, r.point, r.wall, r.pad, c(id), id === 'visor' || id === 'crest' ? c('helm') : 0, o]); };
+const sigOf = (body: Body, r: Recipe, id: PartId, o: CutOpts) => { const c = (p: PartId) => ({ ...cfg(r, p), tint: 0 }); const f = cfg(r, id); return JSON.stringify([f.file && getRaw(f.file.id) ? 1 : 0, f.fileR && getRaw(f.fileR.id) ? 1 : 0, body.m, body.depth, body.scan ? 1 : 0, r.style, r.crest, r.bulk, r.relief, r.point, r.wall, r.pad, c(id), id === 'visor' || id === 'crest' ? c('helm') : 0, o]); };
 
 /** Keeps the cut pieces in step with the suit. Only plates whose shape or printer changed are cut again. */
 export function useCutting() {
-  const { recipe, plan, printers } = useApp(), body = useApp((s) => s.body()), shops = usePartners(), st = useCuts();
+  const { recipe, plan, printers } = useApp(), body = useApp((s) => s.body()), shops = usePartners(), st = useCuts(), tick = useFiles((s) => s.tick);
   const ids = useMemo(() => activeParts(recipe), [recipe]);
-  const want = useMemo(() => ids.map((id) => { const opts = optsFor(id, plan, printers, shops); return { id, opts, sig: sigOf(body, recipe, id, opts) }; }), [ids, body, recipe, plan.joint, plan.tol, plan.label, plan.assign, printers, shops]);
+  const want = useMemo(() => ids.map((id) => { const opts = optsFor(id, plan, printers, shops); return { id, opts, sig: sigOf(body, recipe, id, opts) }; }), [ids, body, recipe, plan.joint, plan.tol, plan.label, plan.assign, printers, shops, tick]);
   const todo = want.filter((w) => st.parts[w.id]?.sig !== w.sig), key = todo.map((t) => t.id + t.sig).join();
   useEffect(() => {
     if (!todo.length) { useCuts.setState({ left: 0 }); return; }

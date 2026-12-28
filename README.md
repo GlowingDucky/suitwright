@@ -12,15 +12,25 @@ Armour files on the internet are finished meshes, sized to whoever made them. Sc
 | --- | --- |
 | **Discover** | Trending, most popular, new, "built like me", likes, saves, remixes, share links and share pictures |
 | **Body** | Two phone photos, a 3D scan (OBJ, STL, PLY, GLB) or a tape measure. Tape always wins. Each value shows where it came from |
-| **Shape** | 18 kinds of plate in 5 styles that mix per piece, crests, volume, detail, wall thickness |
+| **Create** | Bring model files and have them bent to your body, draw your own plates, or change a finished suit. All three mix in one suit |
+| **Shape** | 18 kinds of plate in 5 styles plus blank ones, mixed per piece, crests, volume, detail, wall thickness |
+| **Draw** | A flat pattern of each plate, true to size. Raise, sink or cut out shapes and logos, pull the outline, trace a picture |
 | **Fit** | Width, depth and length per piece on top of the automatic refit, next to what plain scaling would have done |
-| **Colour** | Four zones and the undersuit, for the whole suit or one piece |
+| **Colour** | Four zones, the undersuit and wear and tear, for the whole suit or one piece |
 | **Straps** | Real-size webbing slots and strap lengths cut to your body |
 | **Cut** | Splits plates for your printer, adds bow-tie keys, pins, magnets or bolts, engraves a code inside every piece |
-| **Move** | Bends joints until plates collide, says what you cannot do, and trims the plates in the way |
+| **Move** | Bends joints until plates collide, says what you cannot do, and trims the plates in the way. Ten animated moves show the suit, and each is checked against your plates. Clips save as an upright video |
 | **Print** | Weight, time and cost per piece, who prints what, progress, date planning, shopping list |
 | **Print shops** | Quotes from real weights. Assign plates to a shop and they are cut again for its bed |
 | **Build kit** | One STL per piece, a coloured 3MF, the joints, a parts list and a printable build guide |
+
+## Make your own
+
+**From files.** Drop in STL, OBJ, 3MF, PLY or GLB. The file name says which piece it is, or you pick it. Suitwright finds the right way up out of 24 positions and the unit, lays the file against a blank plate of the same kind and moves its inside to your skin plus padding. The outside follows by the same amount, so walls and details keep their size. Then it is cut, joined and engraved like any other plate. One side can be mirrored to the other. Paint areas by clicking them.
+
+**From nothing.** Start with blank plates that already fit and draw on their pattern. A square on the pattern is a square on the suit. Shapes are cut into the mesh along their exact outline, and the result stays a closed solid.
+
+**A character you know.** Suitwright does not ship suits of existing characters: those designs belong to their makers. Bring files you may use, or draw with an official cosplay guide next to your work. The Create page links to a few of those guides. A shared suit only holds the name and fingerprint of a file, how it sits, its colours and joints. Someone with the same file gets the same setup. The file itself stays on your device.
 
 ## Run it
 
@@ -41,10 +51,14 @@ src/engine/   no DOM, no React, runs in Node and in a worker
   measures.ts   20 tape sizes, first guesses, sanity checks
   body.ts       rings, skeleton and poses that hit those sizes exactly
   patch.ts      turns a plate definition into a closed solid, without boolean operations
+  marks.ts      drawn shapes as distances to their outline
+  flat.ts       the flat pattern of a plate, both ways
+  import.ts     brings model files upright, measures them and bends them to the body
   parts.ts      the plates: outline, relief per style, strap slots
   refit.ts      maker against wearer, per direction
   cut.ts        splitting, joints, engraved codes, print orientation
   motion.ts     collision test and automatic trimming
+  anim.ts       the moves, and what each asks of your joints
   scan.ts       landmarks from a scan or from two silhouettes
   estimate.ts   plastic, time, cost, shop quotes
   export.ts     STL, 3MF, the kit
@@ -71,6 +85,7 @@ Only recipes, names and the maker's height are stored. Proportions are added whe
 ## Good to know
 
 - **Not proven on a printer yet.** The files are checked for being closed, in one piece and within the bed, and the joints are there, but nobody has printed a suit. Print one forearm and one joint first.
+- Bringing files was tested on our own armour, turned and rescaled, not on files from many different modellers. A file with holes is flagged and has to be repaired first. Domes, such as shoulders and knees, are cut but get no joints. Very thick or very ornate insides fit less closely.
 - Cost and time come from volume and surface, not from a slicer. Expect up to a quarter of difference.
 - Photo and scan measuring was tested on computer-made bodies, with errors up to about 6%. Real people, clothes and hair will be worse. Check chest, waist, thigh, calf and forearm by tape.
 - The movement check knows plates, not skin, foam or strap slack.

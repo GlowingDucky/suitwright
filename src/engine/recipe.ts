@@ -7,6 +7,7 @@ export const STYLES = {
   lamellar: { label: 'Lamellar', blurb: 'Overlapping bands that catch the light' },
   exo: { label: 'Exo', blurb: 'Blocky work-rig plating with real vents' },
   chitin: { label: 'Chitin', blurb: 'Pointed, segmented shell' },
+  plain: { label: 'Blank', blurb: 'Smooth plates, ready to draw on' },
 } as const;
 export type StyleId = keyof typeof STYLES;
 export const CRESTS = { none: 'None', fin: 'Fin', horns: 'Horns', antennae: 'Antennae', halo: 'Halo' } as const;
@@ -15,6 +16,25 @@ export type CrestId = keyof typeof CRESTS;
 export const PART_IDS = ['helm', 'visor', 'crest', 'gorget', 'chest', 'back', 'abdomen', 'belt', 'pauldron', 'upperarm', 'elbow', 'forearm', 'hand', 'tasset', 'thigh', 'knee', 'shin', 'boot'] as const;
 export type PartId = (typeof PART_IDS)[number];
 
+/** A model file someone brought along. The recipe only knows its fingerprint and how it sits, never the shape itself. */
+export interface FileRef {
+  id: string; name: string;
+  /** Which of the 24 upright positions, file unit in mm, extra size, and a nudge in mm. */
+  rot: number; unit: number; size: number; pos: [number, number, number]; flip: boolean;
+  /** Body height the file was made for, and how strongly it bends to the wearer, 0 to 1. */
+  madeFor: number; follow: number;
+  /** Colour zone per smooth area. */
+  areas?: Record<string, number>;
+  /** Where the maker offers it, so others can get their own copy. */
+  url?: string;
+}
+/** A shape drawn on a plate. x and y are places on the plate from 0 to 1, sizes are shares of its width. */
+export interface Mark {
+  k: 'box' | 'oval' | 'poly' | 'stamp'; x: number; y: number; w: number; h: number; rot: number;
+  /** Height above the plate in mm, below zero is sunken. */
+  up: number; bevel: number; round: number; zone: number; hole?: boolean; twin?: boolean;
+  pts?: [number, number][]; soft?: boolean; bits?: string;
+}
 export interface PartCfg {
   on: boolean;
   style?: StyleId;
@@ -23,6 +43,10 @@ export interface PartCfg {
   /** Extra room in mm on top of the padding. */
   room?: number;
   tint?: Partial<Record<Zone, string>>;
+  file?: FileRef; fileR?: FileRef;
+  marks?: Mark[];
+  /** Outline changes in mm at 7 points along the top and bottom edge. */
+  top?: number[]; low?: number[];
 }
 export type Finish = 'matte' | 'satin' | 'gloss' | 'metal';
 export interface Recipe {
@@ -62,10 +86,27 @@ const unb64 = (s: string) => Uint8Array.from(atob(s.replace(/-/g, '+').replace(/
 export const encodeRecipe = (r: Recipe) => b64(deflateSync(strToU8(JSON.stringify(r)), { level: 9 }));
 export function decodeRecipe(code: string): Recipe | null {
   try {
-    const c = /(?:^|#)r-([\w-]{8,8000})$/.exec(code.trim())?.[1];
+    const c = /(?:^|#)r-([\w-]{8,60000})$/.exec(code.trim())?.[1];
     if (!c) return null;
-    return cleanRecipe(JSON.parse(strFromU8(inflateSync(unb64(c), { out: new Uint8Array(65536) }))));
+    return cleanRecipe(JSON.parse(strFromU8(inflateSync(unb64(c), { out: new Uint8Array(400000) }))));
   } catch { return null; }
+}
+
+const N = (v: unknown, a: number, b: number, d: number) => (typeof v === 'number' && isFinite(v) ? Math.min(b, Math.max(a, v)) : d);
+function cleanFile(f: any): FileRef | null {
+  if (!f || typeof f !== 'object' || !/^[0-9a-f]{16,64}$/.test(f.id)) return null;
+  const o: FileRef = { id: f.id, name: String(f.name ?? 'file').slice(0, 80), rot: Math.round(N(f.rot, 0, 23, 0)), unit: N(f.unit, 0.01, 1000, 1), size: N(f.size, 0.4, 2.5, 1), pos: [0, 1, 2].map((i) => N(f.pos?.[i], -300, 300, 0)) as FileRef['pos'], flip: !!f.flip, madeFor: N(f.madeFor, 1200, 2200, 1780), follow: N(f.follow, 0, 1, 1) };
+  if (f.areas && typeof f.areas === 'object') { o.areas = {}; for (const k of Object.keys(f.areas).slice(0, 255)) if (/^\d{1,3}$/.test(k)) o.areas[k] = Math.round(N(f.areas[k], 0, 3, 0)); }
+  if (typeof f.url === 'string' && /^https:\/\/[^\s"'<>]{4,300}$/.test(f.url)) o.url = f.url;
+  return o;
+}
+function cleanMark(m: any): Mark | null {
+  if (!m || !['box', 'oval', 'poly', 'stamp'].includes(m.k)) return null;
+  const o: Mark = { k: m.k, x: N(m.x, -0.2, 1.2, 0.5), y: N(m.y, -0.2, 1.2, 0.5), w: N(m.w, 0.005, 2, 0.2), h: N(m.h, 0.005, 3, 0.2), rot: N(m.rot, -360, 360, 0), up: N(m.up, -4, 25, 2), bevel: N(m.bevel, 0.4, 12, 1.5), round: N(m.round, 0, 1, 0), zone: Math.round(N(m.zone, -1, 3, -1)) };
+  if (m.hole) o.hole = true; if (m.twin) o.twin = true; if (m.soft) o.soft = true;
+  if (m.k === 'poly') { if (!Array.isArray(m.pts) || m.pts.length < 3) return null; o.pts = m.pts.slice(0, 60).map((p: any) => [N(p?.[0], -2, 2, 0), N(p?.[1], -2, 2, 0)]); }
+  if (m.k === 'stamp') { if (typeof m.bits !== 'string' || !/^[A-Za-z0-9_-]{600,700}$/.test(m.bits)) return null; o.bits = m.bits; }
+  return o;
 }
 
 /** Recipes come from strangers. Keep known fields, clamp numbers, drop the rest. */
@@ -88,6 +129,9 @@ export function cleanRecipe(x: unknown): Recipe | null {
       q.tint = {};
       for (const z of ZONES) if (typeof c.tint[z] === 'string') q.tint[z] = hex(c.tint[z], D.colors[z]);
     }
+    const f = cleanFile(c.file), g = cleanFile(c.fileR); if (f) q.file = f; if (f && g) q.fileR = g;
+    if (Array.isArray(c.marks)) { const l = c.marks.slice(0, 40).map(cleanMark).filter((m: Mark | null): m is Mark => !!m); if (l.length) q.marks = l; }
+    for (const k of ['top', 'low'] as const) if (Array.isArray(c[k]) && c[k].length === 7) q[k] = c[k].map((v: unknown) => num(v, -80, 80, 0));
     parts[p] = q;
   }
   return {

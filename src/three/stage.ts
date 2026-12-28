@@ -166,12 +166,21 @@ export class Stage {
   async film(id: string): Promise<{ blob: Blob; ext: 'mp4' | 'webm' } | null> {
     const c = clipById(id), type = ['video/mp4;codecs=avc1.4d002a', 'video/mp4', 'video/webm;codecs=vp9', 'video/webm'].find((t) => typeof MediaRecorder !== 'undefined' && MediaRecorder.isTypeSupported(t));
     if (!c || !type || !this.canvas.captureStream) return null;
-    const rec = new MediaRecorder(this.canvas.captureStream(30), { mimeType: type, videoBitsPerSecond: 9e6 }), bits: Blob[] = [];
-    rec.ondataavailable = (e) => { if (e.data.size) bits.push(e.data); };
-    const end = new Promise<void>((ok) => { rec.onstop = () => ok(); });
-    this.play(id); rec.start(250); await new Promise((r) => setTimeout(r, (c.loop ? Math.max(4, c.len) : c.len + 0.7) * 1000)); rec.stop(); await end; this.play('idle');
-    return { blob: new Blob(bits, { type: type.split(';')[0] }), ext: type.includes('mp4') ? 'mp4' : 'webm' };
+    // Upright and in full, whatever shape the window has. The view itself is put back afterwards.
+    const [w, h, r, shift] = [this.w, this.h, this.gl.getPixelRatio(), this.shift], eye = this.cam.position.clone(), at = this.controls?.target.clone(), fit = this.canvas.style.objectFit;
+    this.shift = 0; this.zoomT = undefined; this.canvas.style.objectFit = 'contain'; this.gl.setPixelRatio(1); this.host = [0, 0]; this.resize(1080, 1350); this.filming = true;
+    this.frame(null, false); this.cam.position.sub(this.controls?.target ?? new THREE.Vector3()).multiplyScalar(1.2).add(this.controls?.target ?? new THREE.Vector3()); this.controls?.update();
+    try {
+      const rec = new MediaRecorder(this.canvas.captureStream(30), { mimeType: type, videoBitsPerSecond: 12e6 }), bits: Blob[] = [];
+      rec.ondataavailable = (e) => { if (e.data.size) bits.push(e.data); };
+      const end = new Promise<void>((ok) => { rec.onstop = () => ok(); });
+      this.play(id); rec.start(250); await new Promise((q) => setTimeout(q, (c.loop ? Math.max(4, c.len) : c.len + 0.7) * 1000)); rec.stop(); await end; this.play('idle');
+      return { blob: new Blob(bits, { type: type.split(';')[0] }), ext: type.includes('mp4') ? 'mp4' : 'webm' };
+    } finally {
+      this.filming = false; this.shift = shift; this.canvas.style.objectFit = fit; this.gl.setPixelRatio(r); this.resize(this.host[0] || w, this.host[1] || h); this.cam.position.copy(eye); if (at) this.controls!.target.copy(at); this.controls?.update(); this.dirty = true;
+    }
   }
+  private filming = false; private host: [number, number] = [0, 0];
   get playing() { return this.clip?.c.id ?? null; }
   /** Every plate flies in and locks on, in the order you would really put them on. */
   suitUp() {
@@ -200,6 +209,7 @@ export class Stage {
   private w = 0; private h = 0;
   resize(w: number, h: number) {
     if (!w || !h) return;
+    if (this.filming) { this.host = [w, h]; return; } // the window changed shape meanwhile, which can wait
     this.w = w; this.h = h;
     this.gl.setSize(w, h, false); this.composer?.setPixelRatio(this.gl.getPixelRatio()); this.composer?.setSize(w, h); this.cam.aspect = w / h;
     // Leaves room for text on the left without a visible seam in the floor.
@@ -249,7 +259,7 @@ export class Stage {
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(d.pos, 3)); g.setAttribute('normal', new THREE.BufferAttribute(d.nrm, 3)); g.setAttribute('edge', new THREE.BufferAttribute(d.edge, 1));
     d.groups.forEach((q, i) => g.addGroup(q.start, q.count, i));
-    g.userData.zones = d.groups.map((q) => q.zone);
+    g.userData.zones = d.groups.map((q) => q.zone); g.userData.from = d.from;
     return g;
   }
   private dress(m: THREE.Mesh, part: PartId, r: Recipe) {
@@ -264,6 +274,7 @@ export class Stage {
       seen.add(p.key);
       let m = this.partMesh.get(p.key);
       if (!m) { m = new THREE.Mesh(); m.castShadow = m.receiveShadow = true; m.scale.setScalar(S); m.userData.part = p.id; m.userData.key = p.key; this.partMesh.set(p.key, m); this.bone(p.bone).add(m); }
+      const g = p.solid.grid, mid = g && (Math.floor(g.nT * 0.5) * g.nS + Math.floor(g.nS / 2)) * 3; m.userData.out = g ? new THREE.Vector3(g.nrm[mid!], g.nrm[mid! + 1], g.nrm[mid! + 2]) : null;
       m.geometry.dispose(); m.geometry = this.geo(toDraw(p.solid)); m.userData.bone = p.bone;
       this.dress(m, p.id, r);
     }
@@ -417,11 +428,20 @@ export class Stage {
     return (ray.intersectObjects(list, false)[0]?.object.userData.key as string) ?? null;
   }
 
+  /** The plate and the triangle of its solid under the pointer, for painting areas. */
+  pickFace(x: number, y: number): { key: string; tri: number } | null {
+    const r = this.canvas.getBoundingClientRect(), ray = new THREE.Raycaster();
+    ray.setFromCamera(new THREE.Vector2(((x - r.left) / r.width) * 2 - 1, -((y - r.top) / r.height) * 2 + 1), this.cam);
+    const h = ray.intersectObjects([...this.partMesh.values()], false)[0], g = h && (h.object as THREE.Mesh).geometry;
+    return h && h.faceIndex != null ? { key: h.object.userData.key, tri: (g.userData.from as Uint32Array)[h.faceIndex] } : null;
+  }
+
   /** Move the camera to frame one plate, or the whole suit. */
   frame(key: string | null, animate = true, dirDeg?: number) {
     if (!this.controls) return;
     const box = new THREE.Box3(), H = (this.body?.m.height ?? 1780) * S;
-    const hit = key ? [...this.partMesh.values(), ...this.pieces].filter((m) => m.visible && (m.userData.key === key || m.userData.part === key)) : [];
+    let hit = key ? [...this.partMesh.values(), ...this.pieces].filter((m) => m.visible && (m.userData.key === key || m.userData.part === key)) : [];
+    if (hit.length > 1 && key === hit[0].userData.part && hit[0].userData.out) hit = hit.slice(0, 1); // one of a pair, seen from its own side
     this.scene.updateMatrixWorld(true);
     if (hit.length) hit.forEach((m) => box.expandByObject(m));
     else box.set(new THREE.Vector3(-0.42, this.controls && this.canvas.isConnected ? -0.13 : 0, -0.2), new THREE.Vector3(0.42, H + 0.08, 0.2));
@@ -429,6 +449,7 @@ export class Stage {
     const v = Math.tan((this.cam.fov * Math.PI) / 360), d = Math.max(s.y / 2 / v, Math.max(s.x, s.z) / 2 / v / this.cam.aspect) * (hit.length ? 1.45 : 1.1) + s.z / 2;
     const dir = this.cam.position.clone().sub(this.controls.target).normalize();
     if (dirDeg !== undefined) dir.set(Math.sin((dirDeg * Math.PI) / 180), 0.12, Math.cos((dirDeg * Math.PI) / 180)).normalize();
+    else if (hit[0]?.userData.out) { const o = (hit[0].userData.out as THREE.Vector3).clone().transformDirection(hit[0].parent!.matrixWorld); dir.set(o.x, Math.min(0.75, Math.max(0.12, o.y)), o.z).normalize(); }
     else if (hit.length) { const o = c.clone().setY(0); if (o.length() > 0.05) dir.lerp(o.normalize().setY(0.18), 0.55).normalize(); }
     const p1 = c.clone().addScaledVector(dir, d);
     if (animate && !matchMedia('(prefers-reduced-motion: reduce)').matches) this.zoomT = { p0: this.cam.position.clone(), p1, t0: this.controls.target.clone(), t1: c, at: performance.now() };

@@ -25,7 +25,7 @@ export interface MoveResult { id: MoveId; reach: number; need: number; max: numb
  */
 export function testMotion(mf: MF, body: Body, r: Recipe): MoveResult[] {
   const rig = rigFor(body), on = new Set(activeParts(r)), solids = new Map<string, Manifold>();
-  const get = (id: PartId, right = false) => { const k = id + right; let m = solids.get(k); if (!m) { const s = buildPart(rig, r, id, 9); m = toManifold(mf, right ? mirror(s) : s).m; solids.set(k, m); } return m; };
+  const get = (id: PartId, right = false) => { const k = id + right; let m = solids.get(k); if (!m) { const s = buildPart(rig, r, id, 9); try { m = toManifold(mf, right ? mirror(s) : s).m; } catch { m = mf.Manifold.cube(0.01).translate([0, -9000, 0]); } solids.set(k, m); } return m; };
   const out: MoveResult[] = [];
   for (const mv of MOVES) {
     const A = mv.a.filter((p) => on.has(p)), B = mv.b.filter((p) => on.has(p));

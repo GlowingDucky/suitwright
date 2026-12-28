@@ -2,7 +2,7 @@ import { useMemo, useState } from 'react';
 import { ask } from '../engine/client';
 import { type Estimate, estimatePiece, type FinishId, FINISHES, quote, schedule, sum } from '../engine/estimate';
 import { type Item, kitZip, spare } from '../engine/export';
-import { shopping, sideName } from '../engine/fasten';
+import { loops, shopping, sideName } from '../engine/fasten';
 import { rigFor } from '../engine/body';
 import { PARTS } from '../engine/parts';
 import { MATERIALS, printerOf } from '../engine/printers';
@@ -40,6 +40,8 @@ export function Print() {
       const inShop = (p: PartId) => (only ? plan.assign[p] === only : true), sel = cuts.filter((c) => inShop(c.part)), joints = sel.reduce((a, c) => a + c.joints, 0), extras: Item[] = [];
       const image = await shareCard(body, recipe, app.maker, tall(body.m.height, units)).catch(() => undefined);
       if ((plan.joint === 'key' || plan.joint === 'pin') && joints) { const r = (await ask({ t: 'joint', kind: plan.joint, tol: plan.tol }).done)[0]; if (r && 'solid' in r) extras.push(spare(`${plan.joint === 'key' ? 'Bow-tie key' : 'Pin'} - print ${joints + 2}`, r.solid)); }
+      const [n25, n40] = loops(rigFor(body), { ...recipe, parts: Object.fromEntries(Object.entries(recipe.parts).map(([k, c]) => [k, inShop(k as PartId) ? c : { ...c, file: undefined }])) });
+      for (const [n, w] of [[n25, 25], [n40, 40]] as const) if (n) { const r = (await ask({ t: 'joint', kind: w === 25 ? 'loop25' : 'loop40', tol: plan.tol }).done)[0]; if (r && 'solid' in r) extras.push(spare(`Strap loop ${w} mm - print ${n}`, r.solid)); }
       setZip('Packing the files'); await new Promise((r) => setTimeout(r, 30));
       const colors = [recipe.colors.primary, recipe.colors.secondary, recipe.colors.trim, recipe.colors.glow];
       const zip = kitZip({ title: recipe.name, cut: sel, colors, extras, guide: guideHtml({ recipe, body, cut: sel, plan, est, image, material: mat.name }), csv: csv(sel, est, (p) => shopOf(p as PartId)?.name ?? 'Me'), folder: (p) => `STL/${PARTS[p.part].group}/${PARTS[p.part].label}${p.side === 'C' ? '' : ` ${sideName(p.side)}`}` });
@@ -73,7 +75,7 @@ export function Print() {
         <aside>
           <button className="btn main full" disabled={busy || !!zipping || !pieces.length} onClick={() => void download()}><Icon n="down" />{zipping || 'Download the build kit'}</button>
           <p className="note">STL per piece, one coloured 3MF, the joints, a parts list and a build guide you can print. Everything is at real size and lies ready on the bed.</p>
-          {quotes.map(({ s, q }) => <div className="quote" key={s.id}><h3>{s.name}</h3><p className="note">{s.place}, {s.country}. {s.sample ? 'Example shop, nothing is sent.' : ''}</p>{q.problem && <p className="alert"><Icon n="warn" />{q.problem}</p>}
+          {quotes.map(({ s, q }) => <div className="quote" key={s.id}><h3>{s.name}</h3><p className="note">{s.place}, {s.country}. {s.sample ? 'Example shop, nothing is sent.' : ''}</p>{ids.some((p) => plan.assign[p] === s.id && recipe.parts[p]?.file) && <p className="note">Includes files you brought. Check that their licence lets a shop print them for you.</p>}{q.problem && <p className="alert"><Icon n="warn" />{q.problem}</p>}
             <dl><div><dt>Printing, {q.pieces} pieces</dt><dd>{M(q.print)}</dd></div><div><dt>Setup</dt><dd>{M(q.setup)}</dd></div>{q.finishing > 0 && <div><dt>{FINISHES[plan.finish]}</dt><dd>{M(q.finishing)}</dd></div>}{q.topUp > 0 && <div><dt>Up to the minimum order</dt><dd>{M(q.topUp)}</dd></div>}<div><dt>Shipping</dt><dd>{M(q.shipping)}</dd></div><div className="tot"><dt>Estimate</dt><dd>{M(q.total)}</dd></div></dl><p>About {q.days} days.</p>
             <div className="row"><button className="btn small" onClick={async () => app.say((await copy(brief(s.id))) ? 'Request copied' : 'Copying was blocked')}><Icon n="copy" s={18} />Copy request</button><button className="btn small" disabled={busy || !!zipping} onClick={() => void download(s.id)}><Icon n="down" s={18} />Files for them</button>{online && !s.sample && !s.mine && <button className="btn small" onClick={() => void requestPrint({ partner: s.id, title: recipe.name, parts: ids.filter((p) => plan.assign[p] === s.id), codes: pieces.filter((p) => plan.assign[p.part] === s.id).map((p) => p.code), quote: q, note }).then(() => app.say('Request sent'), (e: Error) => app.say(e.message))}>Send request</button>}</div></div>)}
           {quotes.length > 0 && <><Seg wrap label="Finish" value={plan.finish} options={FINISHES as Record<FinishId, string>} onChange={(finish) => setPlan({ finish })} /><label className="field">Note for the shop<textarea id="p-note" rows={2} value={note} onChange={(e) => setNote(e.target.value)} /></label></>}

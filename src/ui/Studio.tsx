@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { CLIPS, needs } from '../engine/anim';
 import type { PoseId } from '../engine/body';
 import { ask } from '../engine/client';
 import { JOINTS, type JointId } from '../engine/cut';
@@ -14,13 +15,14 @@ import { cm, tall, useApp, whose } from '../store';
 import { shapeOf, StageView } from '../three/StageView';
 import type { Stage, Tag } from '../three/stage';
 import { Busy, Icon, Rule, Seg } from './bits';
+import { Draw, Pinned } from './Draw';
 import { FitTable } from './Fit';
 import { Moves } from './Moves';
 import { go } from './route';
 import { ShareDialog } from './Share';
 import { pieceMesh, useCutting } from './useCut';
 
-const TABS = { shape: 'Shape', fit: 'Fit', colour: 'Colour', straps: 'Straps', cut: 'Cut', move: 'Move' } as const;
+const TABS = { shape: 'Shape', draw: 'Draw', fit: 'Fit', colour: 'Colour', straps: 'Straps', cut: 'Cut', move: 'Move' } as const;
 export type TabId = keyof typeof TABS;
 const partOf = (key: string | null): PartId | null => (key ? (PART_IDS.find((p) => key === p || key === p + 'L' || key === p + 'R') ?? null) : null);
 
@@ -29,11 +31,10 @@ export function Studio({ tab }: { tab: TabId }) {
   const cutting = tab === 'cut';
   useEffect(() => { setPose(tab === 'move' ? 'sit' : 'stand'); setExplode(cutting ? 0.55 : 0); setOne(null); if (tab === 'move' || cutting) setSel(null); }, [tab]);
   useEffect(() => { const k = (e: KeyboardEvent) => { if (!(e.ctrlKey || e.metaKey) || e.key.toLowerCase() !== 'z' || /INPUT|TEXTAREA/.test((e.target as HTMLElement).tagName) && (e.target as HTMLInputElement).type !== 'range') return; e.preventDefault(); e.shiftKey ? app.redo() : app.undo(); }; addEventListener('keydown', k); return () => removeEventListener('keydown', k); }, []);
-  const back = sel === 'back';
   return (
-    <section className="split studio">
+    <section className={`split studio${tab === 'draw' ? ' drawing' : ''}`}>
       {cutting ? <CutStage pose={pose} explode={explode} one={one} setOne={setOne}>{bar()}</CutStage>
-        : <StageView ref={stage} body={body} recipe={recipe} pose={pose} explode={explode} selected={sel} onPick={(k) => { const p = partOf(k); setSel(p === sel ? null : p); }} label={`${recipe.name} on ${body.name}`} focus={back ? 'back' : null}>{bar()}</StageView>}
+        : <StageView ref={stage} body={body} recipe={recipe} pose={pose} explode={explode} selected={sel} onPick={(k) => { const p = partOf(k); setSel(p === sel ? null : p); }} label={`${recipe.name} on ${body.name}`} focus={tab === 'draw' ? (sel ?? 'chest') : null}><Pinned />{bar()}</StageView>}
       <div className="panel">
         <header className="suit-head">
           <input id="suit-name" aria-label="Suit name" value={recipe.name} maxLength={60} onChange={(e) => app.edit({ name: e.target.value }, 'name')} />
@@ -43,11 +44,12 @@ export function Studio({ tab }: { tab: TabId }) {
         <p className="by">{origin ? <>Based on <a href={`#suit-${origin.id}`}>{origin.name}</a> by {origin.by}. </> : ''}Fitted to {whose(body)}, {tall(body.m.height, units)}. <a href="#body">Change body</a></p>
         <nav className="tabs" aria-label="Studio steps">{(Object.keys(TABS) as TabId[]).map((t) => <a key={t} href={`#studio-${t}`} aria-current={t === tab ? 'page' : undefined}>{TABS[t]}</a>)}</nav>
         {tab === 'shape' && <Shape sel={sel} setSel={setSel} />}
+        {tab === 'draw' && <Draw sel={sel} setSel={setSel} />}
         {tab === 'fit' && <Fit sel={sel} setSel={setSel} />}
         {tab === 'colour' && <Colour sel={sel} setSel={setSel} />}
         {tab === 'straps' && <Straps />}
         {tab === 'cut' && <Cut one={one} setOne={setOne} />}
-        {tab === 'move' && <Move setPose={setPose} />}
+        {tab === 'move' && <Move setPose={setPose} play={(id) => { setExplode(0); stage.current?.play(id); }} />}
         <button className="btn main full" onClick={() => go('print')}><Icon n="print" />Price and print this suit</button>
       </div>
       {share && <ShareDialog own recipe={recipe} body={body} by={app.maker} close={() => setShare(false)} />}
@@ -59,7 +61,7 @@ export function Studio({ tab }: { tab: TabId }) {
 const GROUPS = ['Head', 'Torso', 'Arms', 'Legs'] as const;
 function PartPicker({ sel, setSel, toggles }: { sel: PartId | null; setSel: (p: PartId | null) => void; toggles?: boolean }) {
   const { recipe, part, edit } = useApp();
-  return <div className="parts">{GROUPS.map((g) => <div key={g}><h3>{g}</h3><ul>{PART_IDS.filter((p) => PARTS[p].group === g && p !== 'crest').map((p) => { const on = isOn(recipe, p); if (!toggles && !on) return null; return <li key={p} className={sel === p ? 'on' : ''}>{toggles && <input type="checkbox" id={`on-${p}`} aria-label={`Wear ${PARTS[p].label.toLowerCase()}`} checked={on} onChange={(e) => part(p, { on: e.target.checked })} />}<button aria-pressed={sel === p} onClick={() => setSel(sel === p ? null : p)}>{PARTS[p].label}{recipe.parts[p]?.style && toggles ? <small>{STYLES[recipe.parts[p]!.style!].label}</small> : null}</button></li>; })}</ul></div>)}
+  return <div className="parts">{GROUPS.map((g) => <div key={g}><h3>{g}</h3><ul>{PART_IDS.filter((p) => PARTS[p].group === g && p !== 'crest').map((p) => { const on = isOn(recipe, p); if (!toggles && !on) return null; return <li key={p} className={sel === p ? 'on' : ''}>{toggles && <input type="checkbox" id={`on-${p}`} aria-label={`Wear ${PARTS[p].label.toLowerCase()}`} checked={on} onChange={(e) => part(p, { on: e.target.checked })} />}<button aria-pressed={sel === p} onClick={() => setSel(sel === p ? null : p)}>{PARTS[p].label}{recipe.parts[p]?.file ? <small>your file</small> : recipe.parts[p]?.style && toggles ? <small>{STYLES[recipe.parts[p]!.style!].label}</small> : null}</button></li>; })}</ul></div>)}
     {toggles && <div className="row"><button className="btn small" onClick={() => edit((r) => ({ ...r, parts: { ...r.parts, ...sets(r, () => true) } }))}>Full suit</button><button className="btn small" onClick={() => edit((r) => ({ ...r, parts: { ...r.parts, ...sets(r, (p) => PARTS[p].group !== 'Legs' && p !== 'belt') } }))}>Upper body</button><button className="btn small" onClick={() => edit((r) => ({ ...r, parts: { ...r.parts, ...sets(r, (p) => ['helm', 'visor', 'chest', 'back', 'pauldron', 'forearm'].includes(p)) } }))}>Weekend build</button></div>}</div>;
 }
 const sets = (r: Recipe, f: (p: PartId) => boolean) => Object.fromEntries(PART_IDS.map((p) => [p, { ...cfg(r, p), on: f(p) }]));
@@ -78,6 +80,7 @@ function Shape({ sel, setSel }: { sel: PartId | null; setSel: (p: PartId | null)
         <Rule label="Edges" min={0} max={100} value={Math.round(r.point * 100)} show={r.point < 0.25 ? 'Straight' : r.point < 0.7 ? 'Shaped' : 'Pointed'} onChange={(v) => edit({ point: v / 100 }, 'point')} />
         <Rule label="Wall thickness" min={20} max={60} step={2} major={5} value={Math.round(r.wall * 10)} show={`${r.wall.toFixed(1)} mm`} onChange={(v) => edit({ wall: v / 10 }, 'wall')} note={r.wall < 2.6 ? 'Light, but it cracks when you drop it. Use PETG.' : r.wall > 4 ? 'Strong and heavy. Fine for a chest plate, tiring on arms.' : undefined} /></>}
       {!sel && <Rule label="Wear and tear" min={0} max={100} value={Math.round(r.wear * 100)} show={r.wear < 0.06 ? 'Factory fresh' : r.wear < 0.35 ? 'Used' : r.wear < 0.7 ? 'Battle-worn' : 'Wrecked'} onChange={(v) => edit({ wear: v / 100 }, 'wear')} note="Only paint, the printed shape stays the same. Your build guide explains how to do it by hand." />}
+      {sel && <div className="row"><a className="btn small" href="#studio-draw">Draw on it</a><a className="btn small" href="#create-files">Use my own file</a></div>}
       <h2>Pieces</h2><PartPicker sel={sel} setSel={setSel} toggles />
     </>
   );
@@ -120,12 +123,12 @@ function Colour({ sel, setSel }: { sel: PartId | null; setSel: (p: PartId | null
 }
 
 function Straps() {
-  const { recipe: r, units } = useApp(), body = useApp((s) => s.body()), rows = useMemo(() => straps(rigFor(body), r), [body, r]);
+  const { recipe: r, units } = useApp(), body = useApp((s) => s.body()), rows = useMemo(() => straps(rigFor(body), r), [body, r]), ownFiles = activeParts(r).some((p) => r.parts[p]?.file);
   return (
     <>
       <h2>How it stays on</h2>
       <p className="note">Slots for the webbing are already in the plates, at real size. Lengths are for {whose(body)} and include overlap for the buckle.</p>
-      <table className="fit strap"><thead><tr><th scope="col">Piece</th><th scope="col">Straps</th><th scope="col">Width</th><th scope="col">Cut to</th></tr></thead><tbody>{rows.map((s) => <tr key={s.id}><th scope="row">{PARTS[s.id].label}<small>{s.what}</small></th><td>{s.pieces * s.perPiece}</td><td>{s.width} mm</td><td>{cm(s.length, units)} {units}</td></tr>)}</tbody></table>
+      {ownFiles && <p className="note">Pieces from your own files have no slots. The download includes printed loops to glue inside them.</p>}<table className="fit strap"><thead><tr><th scope="col">Piece</th><th scope="col">Straps</th><th scope="col">Width</th><th scope="col">Cut to</th></tr></thead><tbody>{rows.map((s) => <tr key={s.id}><th scope="row">{PARTS[s.id].label}<small>{s.what}</small></th><td>{s.pieces * s.perPiece}</td><td>{s.width} mm</td><td>{cm(s.length, units)} {units}</td></tr>)}</tbody></table>
       <h2>Piece by piece</h2><dl className="worn">{activeParts(r).map((p) => <div key={p}><dt>{PARTS[p].label}</dt><dd>{PARTS[p].worn}</dd></div>)}</dl>
     </>
   );
@@ -158,6 +161,7 @@ function Cut({ one, setOne }: { one: string | null; setOne: (k: string | null) =
       {plan.joint !== 'glue' && <Rule label="Gap around joints" min={5} max={40} step={5} major={1} value={Math.round(plan.tol * 100)} show={`${plan.tol.toFixed(2)} mm`} onChange={(v) => setPlan({ tol: v / 100 })} note="0.2 mm suits most printers. Go up if parts do not slide in." />}
       <label className="check"><input type="checkbox" id="stamp" checked={plan.label} onChange={(e) => setPlan({ label: e.target.checked })} /><span>Engrave the piece code on the inside</span></label>
       <h2>{busy ? 'Cutting' : `${pieces.length} pieces, ${joints} joints`}</h2>{error && <p className="alert"><Icon n="warn" />{error}</p>}
+      {[...new Set(cuts.filter((c) => c.problem).map((c) => c.part))].map((q) => <p className="alert" key={q}><Icon n="warn" />{PARTS[q].label}: {cuts.find((c) => c.part === q)!.problem}</p>)}
       {nofit.length > 0 && <p className="alert"><Icon n="warn" />{nofit.map((q) => q.code).join(', ')} {nofit.length === 1 ? 'does' : 'do'} not fit your printer, even cut up. Send {nofit.length === 1 ? 'it' : 'them'} to a print shop.</p>}
       {p && <div className="piece"><b>{p.code}, {PARTS[p.part].label.toLowerCase()}</b><span>{p.size.map((x) => Math.round(x)).join(' × ')} mm on the bed</span>{seams.map((s) => <span key={s.a + s.b}>Joins {s.a === one ? s.b : s.a} with {s.joints} {s.joints === 1 ? 'joint' : 'joints'}</span>)}<button className="btn small" onClick={() => setOne(null)}>Show all</button></div>}
       {!busy && <ul className="codes">{cuts.map((c) => <li key={c.key}><span>{PARTS[c.part].label}{c.side === 'L' ? ', left' : c.side === 'R' ? ', right' : ''}</span>{c.pieces.map((q) => <button key={q.code} className={`tape ${q.fits ? '' : 'pin'}`} aria-pressed={one === q.code} onClick={() => setOne(one === q.code ? null : q.code)}>{q.code}</button>)}</li>)}</ul>}
@@ -166,7 +170,13 @@ function Cut({ one, setOne }: { one: string | null; setOne: (k: string | null) =
 }
 
 const SHOW: Record<MoveId, PoseId> = { elbow: 'drink', raise: 'reach', yaw: 'hero', nod: 'stand', hip: 'sit', knee: 'sit' };
-function Move({ setPose }: { setPose: (p: PoseId) => void }) {
+const JOINT = { elbow: 'elbow', raise: 'shoulder', knee: 'knee', hip: 'hip', yaw: 'waist' } as const;
+/** Holds every animated move against what the plates allow, so a video is not a promise the suit cannot keep. */
+function Dances({ res, play }: { res: MoveResult[]; play: (id: string) => void }) {
+  const body = useApp((s) => s.body()), rows = useMemo(() => { const rig = rigFor(body); return CLIPS.filter((c) => c.id !== 'idle').map((c) => { const n = needs(rig, c), worst = (Object.keys(JOINT) as (keyof typeof JOINT)[]).map((k) => { const r = res.find((q) => q.id === k); return { k, need: n[k], has: !r || r.reach >= r.max ? 999 : r.reach }; }).sort((a, b) => b.need - b.has - (a.need - a.has))[0]; return { c, worst, ok: worst.need <= worst.has + 2 }; }); }, [res, body]);
+  return <><h2>Can you do the moves?</h2><ul className="dances">{rows.map(({ c, worst, ok }) => <li key={c.id}><button className="link" onClick={() => play(c.id)}>{c.name}</button><span className={ok ? 'fine' : 'bad'}>{ok ? 'Yes' : `${JOINT[worst.k]} stops at ${worst.has}°, needs ${worst.need}°`}</span></li>)}</ul></>;
+}
+function Move({ setPose, play }: { setPose: (p: PoseId) => void; play: (id: string) => void }) {
   const { recipe, edit, say } = useApp(), body = useApp((s) => s.body()), [res, setRes] = useState<MoveResult[] | null>(null), [err, setErr] = useState(''), [fixing, setFixing] = useState<MoveId | null>(null), sig = shapeOf(recipe);
   useEffect(() => { let on = true; const t = setTimeout(() => { setErr(''); const j = ask({ t: 'motion', body, recipe }); j.done.then((l) => { const r = l[0]; if (on && r && 'motion' in r) setRes(r.motion); }, (e: Error) => on && setErr(e.message)); }, 300); return () => { on = false; clearTimeout(t); }; }, [sig, body]);
   const fix = async (id: MoveId) => { setFixing(id); try { const r = (await ask({ t: 'fix', body, recipe, move: id }).done)[0]; if (r && 'motion' in r && r.recipe) { edit(() => r.recipe!); setRes(r.motion); say(r.solved ? 'Trimmed. You can undo this.' : 'Better, but not all the way. Try straighter edges or less volume too.'); } } catch (e) { setErr((e as Error).message); } setFixing(null); };
@@ -176,6 +186,7 @@ function Move({ setPose }: { setPose: (p: PoseId) => void }) {
       {!res && !err && <Busy>Bending the joints</Busy>}{err && <p className="alert"><Icon n="warn" />{err}</p>}
       {res && <ul className="moves">{MOVES.map((m) => { const r = res.find((q) => q.id === m.id)!; return <li key={m.id} className={r.ok ? '' : 'bad'}><div className="move-top"><button className="link" onClick={() => setPose(SHOW[m.id])}>{m.label}</button><b>{r.reach >= r.max ? `${r.max}°, free` : `${r.reach}°`}</b></div><div className="arc"><span style={{ width: `${(r.reach / r.max) * 100}%` }} /><i style={{ left: `${(r.need / r.max) * 100}%` }} title={`${r.need}° needed`} /></div><p>{r.ok ? `${m.act}.` : m.short} {r.hits && `${PARTS[r.hits[0]].label} meets ${PARTS[r.hits[1]].label.toLowerCase()}.`}</p>{!r.ok && <button className="btn small" disabled={!!fixing} onClick={() => void fix(m.id)}>{fixing === m.id ? 'Trimming' : m.tip}</button>}</li>; })}</ul>}
       <p className="note">The mark on each bar is what you need for daily things.</p>
+      {res && <Dances res={res} play={play} />}
     </>
   );
 }
