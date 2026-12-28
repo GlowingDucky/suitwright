@@ -183,7 +183,7 @@ export function fitFile(rig: Rig, r: Recipe, id: PartId, f: FileRef, raw: Raw, p
     for (let i = 0; i < n; i++) { const y = p[i * 3 + 1], [cx, cz] = C(y), dx = p[i * 3] - cx, dz = p[i * 3 + 2] - cz, q = Math.hypot(dx, dz); if (q < 1e-3) continue; const s = (q + D(y, Math.atan2(dx, dz)) * smooth(q / 55)) / q; p[i * 3] = cx + dx * s; p[i * 3 + 2] = cz + dz * s; }
     // The inside surface again, now on your body: used to report the fit and to seat joints and codes.
     const pts = new Float32Array(NL * NA * 3), ok = new Uint8Array(NL * NA), gaps: number[] = [], walls: number[] = [];
-    for (let l = 0; l < NL; l++) for (let a = 0; a < NA; a++) { const j = l * NA + a, q = ch.first[j], th = (a / NA) * TAU, y = ch.ys[l]; if (!(q > 0 && q < 420)) continue; const z = q + D(y, th) * smooth(q / 55); pts.set([ch.cs[l][0] + z * Math.sin(th), y, ch.cs[l][1] + z * Math.cos(th)], j * 3); ok[j] = 1; if (!(id === 'helm' && y > rig.headH * 0.8)) gaps.push(z - skin(y, th)); if (ch.second[j] > q) walls.push(ch.second[j] - q); }
+    for (let l = 0; l < NL; l++) for (let a = 0; a < NA; a++) { const j = l * NA + a, q = ch.first[j], th = (a / NA) * TAU, y = ch.ys[l]; if (!(q > 0 && q < 420)) continue; const z = q + D(y, th) * smooth(q / 55); pts.set([ch.cs[l][0] + z * Math.sin(th), y, ch.cs[l][1] + z * Math.cos(th)], j * 3); ok[j] = 1; if (!(id === 'helm' && (y > rig.headH * 0.8 || (f.from?.look && y < rig.headH * 0.22)))) gaps.push(z - skin(y, th)); if (ch.second[j] > q) walls.push(ch.second[j] - q); }
     const jump = (i: number, j: number) => Math.hypot(pts[i * 3] - pts[j * 3], pts[i * 3 + 2] - pts[j * 3 + 2]) > 20, round = (l: number) => { for (let a = 0; a < NA; a++) if (!ok[l * NA + a]) return false; return true; };
     const closed = [0.3, 0.5, 0.7].every((q) => round(Math.floor(q * NL))), nS = closed ? NA : NA + 1, G = new Float32Array(nS * NL * 3), K = new Uint8Array(closed ? nS * (NL - 1) : (nS - 1) * (NL - 1)), nr = new Float32Array(G.length);
     // An open piece is unrolled from its gap, so the seam of the grid never crosses the plate.
@@ -196,7 +196,7 @@ export function fitFile(rig: Rig, r: Recipe, id: PartId, f: FileRef, raw: Raw, p
     for (let l = 0; l < NL; l++) for (let i = 0; i < nS; i++) { const g = (a: number, m: number) => { const j = (clamp(m, 0, NL - 1) * nS + (closed ? (a + nS) % nS : clamp(a, 0, nS - 1))) * 3; return [G[j], G[j + 1], G[j + 2]]; }, A = g(i + 1, l), B = g(i - 1, l), Q = g(i, l + 1), S = g(i, l - 1), x = [A[0] - B[0], A[1] - B[1], A[2] - B[2]], y = [Q[0] - S[0], Q[1] - S[1], Q[2] - S[2]], m = [x[1] * y[2] - x[2] * y[1], x[2] * y[0] - x[0] * y[2], x[0] * y[1] - x[1] * y[0]], h = Math.hypot(...m) || 1; nr.set(m.map((v) => v / h), (l * nS + i) * 3); }
     if (K.some((v) => v)) grid = { nS, nT: NL, closed, pts: G, nrm: nr, keep: K };
     const pc = (a: number[], q: number) => { a.sort((x, y) => x - y); return a.length ? a[Math.floor(q * (a.length - 1))] : NaN; };
-    rep.min = pc(gaps, 0.02); rep.mid = pc(gaps, 0.5); rep.thin = pc(walls, 0.05); rep.wall = pc(walls, 0.5);
+    rep.min = pc(gaps, f.from?.look ? 0.05 : 0.02); rep.mid = pc(gaps, 0.5); rep.thin = pc(walls, 0.05); rep.wall = pc(walls, 0.5);
   }
   const z = boxOf(p), idx = raw.idx.slice(), zone = new Uint8Array(idx.length / 3); rep.size = sizeOf(z) as V3;
   if ((f.flip ? 1 : 0) % 2) for (let i = 0; i < idx.length; i += 3) { const q = idx[i + 1]; idx[i + 1] = idx[i + 2]; idx[i + 2] = q; }

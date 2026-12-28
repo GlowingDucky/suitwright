@@ -4,9 +4,11 @@ import { rigFor } from '../engine/body';
 import { bodyKey, getRaw, missing, prepare, type Raw, turnBy, TURNS } from '../engine/import';
 import { activeParts, buildPart, PARTS, reportOf } from '../engine/parts';
 import { cfg, type FileRef, isOn, PART_IDS, type PartId } from '../engine/recipe';
-import { isLump } from '../engine/wear';
+import { isLump, TUBE } from '../engine/wear';
 import { keepRaw, seat, sortOut, takeFile, useFiles } from '../files';
-import { bare, carve, type From, seatLump, sourceOf } from '../sculpt/carve';
+import { skinOf } from '../engine/skins';
+import { adjust, bare, carve, type From, halve, seatLump, sourceOf } from '../sculpt/carve';
+import { Shapes } from './Shapes';
 import { tall, useApp } from '../store';
 import type { Stage } from '../three/stage';
 import { shapeOf, StageView } from '../three/StageView';
@@ -109,9 +111,10 @@ export function Files() {
         {lost.length > 0 && <div className="lost"><h2>Which piece is this?</h2>{lost.map((r) => <div key={r.id} className="row"><b>{r.name}</b><select aria-label={`Piece for ${r.name}`} defaultValue="" onChange={(e) => { const [id, side] = e.target.value.split(':') as [PartId, string]; app.part(id, { on: true, ...(side === 'R' && cfg(recipe, id).file ? { fileR: seat(r, body, recipe, id, true) } : { file: seat(r, body, recipe, id, side === 'R') }) }); setLost(lost.filter((x) => x !== r)); setSel(id); }}><option value="" disabled>Choose</option>{PART_IDS.flatMap((p) => (PARTS[p].lr ? [[`${p}:L`, `${PARTS[p].label}, left`], [`${p}:R`, `${PARTS[p].label}, right`]] : [[p, PARTS[p].label]])).map(([v, t]) => <option key={v} value={v}>{t}</option>)}</select><button className="btn small" onClick={() => { setLost(lost.filter((x) => x !== r)); void openFigure(r); }}>It is a whole figure</button><button className="icon" aria-label={`Leave out ${r.name}`} onClick={() => setLost(lost.filter((x) => x !== r))}><Icon n="close" s={18} /></button></div>)}</div>}
         {mine.length > 0 && <>
           <h2>Pieces</h2><ul className="filelist">{mine.map((id) => <Piece key={id} id={id} open={sel === id} toggle={() => { setPaint(null); setSel(sel === id ? null : id); }} />)}</ul>
-          <h2>Paint areas</h2><p className="note">A file has one colour until you say otherwise. Pick a paint, then click areas on the suit.</p>
+          <Shapes />
+          {mine.some((p) => !cfg(recipe, p).file?.from?.look) && <><h2>Paint areas</h2><p className="note">A file has one colour until you say otherwise. Pick a paint, then click areas on the suit.</p>
           <div className="paints">{(['primary', 'secondary', 'trim', 'glow'] as const).map((z, i) => <button key={z} aria-pressed={paint === i} onClick={() => setPaint(paint === i ? null : i)}><i style={{ background: recipe.colors[z] }} />{['Plates', 'Panels', 'Edges', 'Lights'][i]}</button>)}</div>
-          <p className="note">Change the colours themselves under <a href="#studio-colour">Colour</a>.</p>
+          <p className="note">Change the colours themselves under <a href="#studio-colour">Colour</a>.</p></>}
           <Fill />
           <div className="row"><button className="btn main" onClick={() => go('studio-cut')}><Icon n="studio" />Cut and join them</button><button className="btn" onClick={() => go('studio-draw')}>Draw missing pieces</button></div></>}
       </div>
@@ -131,7 +134,7 @@ function Piece({ id, open, toggle }: { id: PartId; open: boolean; toggle: () => 
   const rep = useMemo(() => { if (!raw) return null; try { return reportOf(buildPart(rigFor(body), recipe, id, 8)) ?? null; } catch { return null; } }, [body, shapeOf(recipe), tick]);
   const up = (p: Partial<FileRef>, tag?: string) => part(id, { [side === 'fileR' && c.fileR ? 'fileR' : 'file']: { ...g, ...p } }, tag && tag + id), nudge = (k: number, v: number) => { const pos = [...g.pos] as FileRef['pos']; pos[k] = v; up({ pos }, 'pos' + k); };
   const state = !raw ? 'File missing' : rep && isFinite(rep.min) ? (rep.min < 1 ? 'Touches your skin' : rep.min < 3.5 ? 'Snug' : rep.mid > recipe.pad + 14 ? 'Roomy' : 'Fits') : 'In place', bad = !raw || (rep && rep.min < 1);
-  const thin = rep && rep.thin < 1.6;
+  const thin = rep && rep.thin < 1.6 && !g.from?.look;
   const solid = useMemo(() => !!raw && !g.from && raw.open === 0 && isLump(raw), [raw, g.from]);
   return (
     <li className={open ? 'open' : ''}>
@@ -139,12 +142,12 @@ function Piece({ id, open, toggle }: { id: PartId; open: boolean; toggle: () => 
       <span className={`fitstate ${bad ? 'bad' : ''}`}>{state}</span>
       {open && <div className="tune">
         {c.fileR && <Seg label="Side" value={side} options={{ file: 'Left', fileR: 'Right' }} onChange={setSide} />}
-        {rep && isFinite(rep.min) && <p className="note">Closest to your skin {Math.max(0, rep.min).toFixed(0)} mm, usually {rep.mid.toFixed(0)} mm. Walls {rep.wall.toFixed(1)} mm. {rep.size.map((x) => Math.round(x / 10)).join(' × ')} cm.</p>}
+        {rep && isFinite(rep.min) && <p className="note">Closest to your skin {Math.max(0, rep.min).toFixed(0)} mm, usually {rep.mid.toFixed(0)} mm. {g.from?.look && g.id === g.from.id ? '' : `Walls ${rep.wall.toFixed(1)} mm. `}{rep.size.map((x) => Math.round(x / 10)).join(' × ')} cm.</p>}
         {solid && raw && <Hollow id={id} raw={raw} right={side === 'fileR'} f={g} />}
         {raw?.rgb && <Check on={!!g.own} onChange={(v) => up({ own: v || undefined })}>Show the colours of the file</Check>}
         {thin && <p className="alert"><Icon n="warn" />Some walls are only {rep!.thin.toFixed(1)} mm thick. Print with more walls or thicken the file.</p>}
-        {raw && raw.open > 0 && <p className="alert"><Icon n="warn" />This file has holes in its surface. It shows and prints, but cannot be cut or joined until you repair it.</p>}
-        {g.from ? <Carved key={g.from.id + side} id={id} f={g} right={side === 'fileR'} /> : <><div className="turns"><span>Turn it</span>{(['x', 'y', 'z'] as const).map((a) => <button key={a} className="btn small" onClick={() => up({ rot: turnBy(g.rot, a) })}><Icon n="turn" s={18} />{{ x: 'Forward', y: 'Around', z: 'Sideways' }[a]}</button>)}<button className="btn small" onClick={() => up({ flip: !g.flip })}>Mirror</button></div>
+        {raw && raw.open > 0 && !g.from?.look && <p className="alert"><Icon n="warn" />This file has holes in its surface. It shows and prints, but cannot be cut or joined until you repair it.</p>}
+        {g.from?.look ? <Original id={id} f={g} right={side === 'fileR'} /> : g.from ? <Carved key={g.from.id + side} id={id} f={g} right={side === 'fileR'} /> : <><div className="turns"><span>Turn it</span>{(['x', 'y', 'z'] as const).map((a) => <button key={a} className="btn small" onClick={() => up({ rot: turnBy(g.rot, a) })}><Icon n="turn" s={18} />{{ x: 'Forward', y: 'Around', z: 'Sideways' }[a]}</button>)}<button className="btn small" onClick={() => up({ flip: !g.flip })}>Mirror</button></div>
         <Rule label="Follow my body" min={0} max={100} value={Math.round(g.follow * 100)} show={`${Math.round(g.follow * 100)}%`} onChange={(v) => up({ follow: v / 100 }, 'follow')} note="0% leaves the file as it is." />
         <Rule label="Made for someone of" min={1400} max={2100} step={10} value={g.madeFor} show={tall(g.madeFor, units)} onChange={(madeFor) => up({ madeFor }, 'made')} note="Decides the length. Look for it on the page where you got the file." />
         <Rule label="Size of the file" min={60} max={160} value={Math.round(g.size * 100)} show={`${Math.round(g.size * 100)}%`} onChange={(v) => up({ size: v / 100 }, 'size')} />
@@ -170,6 +173,21 @@ function Eyes({ d, set }: { d: From; set: (o: Partial<From>) => void }) {
   return <div className="eyes"><Check on={!!e} onChange={(v) => set({ eyes: v ? { two: true, y: 0, h: 22, w: 46 } : undefined })}>Cut openings to see through</Check>
     {!e ? <p className="note">Without them you cannot see out of this helmet.</p> : <><Seg label="Shape of the openings" value={e.two ? 'two' : 'one'} options={{ two: 'Two eyes', one: 'One slit' }} onChange={(v) => up(v === 'two' ? { two: true, w: 46 } : { two: false, w: 110 })} />
       <Rule label="Above or below your eyes" min={-40} max={40} value={e.y} show={`${e.y} mm`} onChange={(y) => up({ y })} /><Rule label="Height of the opening" min={8} max={60} value={e.h} show={`${e.h} mm`} onChange={(h) => up({ h })} /><Rule label="Width" min={20} max={e.two ? 62 : 160} value={e.w} show={`${e.w} mm`} onChange={(w) => up({ w })} /></>}</div>;
+}
+
+/** A piece of a character, shown as its maker made it. Every slider shows its effect at once. */
+function Original({ id, f, right }: { id: PartId; f: FileRef; right: boolean }) {
+  const pad = useApp((s) => s.recipe.pad), d = f.from!, set = (o: Partial<From>) => adjust(id, right ? 'fileR' : 'file', o), move = (k: number, v: number) => { const pos = [...d.pos] as From['pos']; pos[k] = v; set({ pos }); };
+  if (!skinOf(f)) return <p className="note">The model this came from is not on this device.</p>;
+  return <>
+    <Rule label="Size" min={60} max={150} value={Math.round(d.size * 100)} show={`${Math.round(d.size * 100)}%`} onChange={(v) => set({ size: v / 100 })} />
+    <Rule label="Higher or lower" min={-120} max={120} value={d.pos[1]} show={`${d.pos[1]} mm`} onChange={(v) => move(1, v)} /><Rule label="Forward or back" min={-80} max={80} value={d.pos[2]} show={`${d.pos[2]} mm`} onChange={(v) => move(2, v)} />{PARTS[id].lr && <Rule label="In or out" min={-80} max={80} value={d.pos[0]} show={`${d.pos[0]} mm`} onChange={(v) => move(0, v)} />}
+    <div className="turns"><span>Turn it</span>{(['x', 'y', 'z'] as const).map((a) => <button key={a} className="btn small" onClick={() => set({ rot: turnBy(d.rot, a) })}><Icon n="turn" s={18} />{{ x: 'Forward', y: 'Around', z: 'Sideways' }[a]}</button>)}</div>
+    <h3>For the print</h3>
+    <Rule label="Room inside" min={0} max={40} value={Math.max(0, Math.round(pad + d.room))} show={`${Math.max(0, Math.round(pad + d.room))} mm`} onChange={(v) => set({ room: v - pad })} note="Between you and the plate, for padding and clothes." />
+    <Rule label="Wall" min={3} max={14} value={d.wall} show={`${d.wall} mm`} onChange={(wall) => set({ wall })} />{id === 'helm' && <Eyes d={d} set={set} />}
+    {TUBE[id] && id !== 'chest' && id !== 'back' && <><Check on={!!d.halves} onChange={(v) => halve(id, right ? 'fileR' : 'file', v)}>Cut it into a front and a back half</Check><p className="note">{id === 'helm' ? 'For a helmet that closes under your chin.' : 'For a piece that is too narrow at the end for your hand or foot.'} Hold the halves with magnets or straps, not glue.</p></>}
+  </>;
 }
 
 /** Settings of a carved piece. It is carved again shortly after the last change. */

@@ -5,12 +5,15 @@ import { ask } from '../engine/client';
 import { JOINTS, type JointId } from '../engine/cut';
 import { straps } from '../engine/fasten';
 import { MOVES, type MoveId, type MoveResult } from '../engine/motion';
-import { activeParts, PARTS } from '../engine/parts';
+import { activeParts, PARTS, drawn } from '../engine/parts';
 import { type Zone, ZONES } from '../engine/patch';
 import { CUSTOM, PRINTERS, printerOf } from '../engine/printers';
 import { cfg, CRESTS, type CrestId, type Finish, isOn, PART_IDS, type PartId, type Recipe, STYLES, type StyleId } from '../engine/recipe';
 import { compareFit } from '../engine/refit';
 import { rigFor } from '../engine/body';
+import { getRaw } from '../engine/import';
+import { useFiles } from '../files';
+import { toMake } from '../sculpt/carve';
 import { cm, tall, useApp, whose } from '../store';
 import { shapeOf, StageView } from '../three/StageView';
 import type { Stage, Tag } from '../three/stage';
@@ -20,6 +23,7 @@ import { FitTable } from './Fit';
 import { Moves } from './Moves';
 import { go } from './route';
 import { ShareDialog } from './Share';
+import { Shapes } from './Shapes';
 import { pieceMesh, useCutting } from './useCut';
 
 const TABS = { shape: 'Shape', draw: 'Draw', fit: 'Fit', colour: 'Colour', straps: 'Straps', cut: 'Cut', move: 'Move' } as const;
@@ -114,7 +118,7 @@ function Colour({ sel, setSel }: { sel: PartId | null; setSel: (p: PartId | null
     <>
       <h2>{sel ? `Colours of the ${PARTS[sel].label.toLowerCase()}` : 'Colours of the whole suit'}</h2>
       <div className="zones">{([...ZONES, 'suit'] as const).filter((z) => !sel || z !== 'suit').map((z) => <div key={z} className={zone === z ? 'on' : ''}><input type="color" id={`c-${z}`} aria-label={`Pick a colour for ${z === 'suit' ? 'the undersuit' : ZN[z][0].toLowerCase()}`} value={val(z)} onFocus={() => setZone(z)} onChange={(e) => { setZone(z); put(z, e.target.value); }} /><button onClick={() => setZone(z)} aria-pressed={zone === z}><b>{z === 'suit' ? 'Undersuit' : ZN[z][0]}</b><span>{z === 'suit' ? 'Fabric, not printed' : ZN[z][1]}</span></button></div>)}</div>
-      <p className="note">{sel ? <>Only this piece changes. {tint && <button className="link" onClick={() => part(sel, { tint: undefined })}>Use the suit colours again</button>} <button className="link" onClick={() => setSel(null)}>Back to the whole suit</button></> : 'Click a piece on the suit to colour it on its own.'}</p>
+      <p className="note">{sel ? <>Only this piece changes. {tint && <button className="link" onClick={() => part(sel, { tint: undefined })}>Use the suit colours again</button>} <button className="link" onClick={() => setSel(null)}>Back to the whole suit</button></> : activeParts(r).some((id) => cfg(r, id).file?.from?.look) ? 'Pieces from your model keep the look of the model.' : 'Click a piece on the suit to colour it on its own.'}</p>
       <h3>Common filament colours</h3><div className="chips">{FILAMENT.map((c) => <button key={c} style={{ background: c }} aria-label={`Use ${c}`} aria-pressed={val(zone) === c} onClick={() => put(zone, c)} />)}</div>
       {!sel && <><h2>Ready-made sets</h2><div className="palettes">{PALETTES.map(([n, ...c]) => <button key={n} onClick={() => edit((q) => ({ ...q, colors: { primary: c[0], secondary: c[1], trim: c[2], glow: c[3], suit: c[4] } }))}><i>{c.slice(0, 4).map((x) => <u key={x} style={{ background: x }} />)}</i>{n}</button>)}</div>
         <h2>Finish</h2><Seg wrap label="Finish" value={r.finish} options={{ matte: 'Matte', satin: 'Satin', gloss: 'Gloss', metal: 'Metallic' } as Record<Finish, string>} onChange={(finish) => edit({ finish })} /></>}
@@ -156,6 +160,7 @@ function Cut({ one, setOne }: { one: string | null; setOne: (k: string | null) =
   const { plan, setPlan, printers } = useApp(), { cuts, pieces, busy, error } = useCutting(), joints = cuts.reduce((a, c) => a + c.joints, 0), nofit = pieces.filter((p) => !p.fits), p = pieces.find((q) => q.code === one), seams = p ? cuts.flatMap((c) => c.seams).filter((s) => s.a === one || s.b === one) : [];
   return (
     <>
+      <Shapes />
       <h2>Your printers</h2><PrinterPicker /><p className="note">Plates are cut for the largest bed you have{printers.length > 1 ? '. Smaller machines get the pieces that fit them' : ''}. Bambu, Prusa, Creality and other slicers all read the files.</p>
       <h2>Join the pieces with</h2><div className="styles" role="group" aria-label="Joint">{(Object.keys(JOINTS) as JointId[]).map((k) => <button key={k} aria-pressed={plan.joint === k} onClick={() => setPlan({ joint: k })}><b>{JOINTS[k].label}</b><span>{JOINTS[k].blurb}</span></button>)}</div>
       {plan.joint !== 'glue' && <Rule label="Gap around joints" min={5} max={40} step={5} major={1} value={Math.round(plan.tol * 100)} show={`${plan.tol.toFixed(2)} mm`} onChange={(v) => setPlan({ tol: v / 100 })} note="0.2 mm suits most printers. Go up if parts do not slide in." />}
@@ -177,13 +182,17 @@ function Dances({ res, play }: { res: MoveResult[]; play: (id: string) => void }
   return <><h2>Can you do the moves?</h2><ul className="dances">{rows.map(({ c, worst, ok }) => <li key={c.id}><button className="link" onClick={() => play(c.id)}>{c.name}</button><span className={ok ? 'fine' : 'bad'}>{ok ? 'Yes' : `${JOINT[worst.k]} stops at ${worst.has}°, needs ${worst.need}°`}</span></li>)}</ul></>;
 }
 function Move({ setPose, play }: { setPose: (p: PoseId) => void; play: (id: string) => void }) {
-  const { recipe, edit, say } = useApp(), body = useApp((s) => s.body()), [res, setRes] = useState<MoveResult[] | null>(null), [err, setErr] = useState(''), [fixing, setFixing] = useState<MoveId | null>(null), sig = shapeOf(recipe);
-  useEffect(() => { let on = true; const t = setTimeout(() => { setErr(''); const j = ask({ t: 'motion', body, recipe }); j.done.then((l) => { const r = l[0]; if (on && r && 'motion' in r) setRes(r.motion); }, (e: Error) => on && setErr(e.message)); }, 300); return () => { on = false; clearTimeout(t); }; }, [sig, body]);
-  const fix = async (id: MoveId) => { setFixing(id); try { const r = (await ask({ t: 'fix', body, recipe, move: id }).done)[0]; if (r && 'motion' in r && r.recipe) { edit(() => r.recipe!); setRes(r.motion); say(r.solved ? 'Trimmed. You can undo this.' : 'Better, but not all the way. Try straighter edges or less volume too.'); } } catch (e) { setErr((e as Error).message); } setFixing(null); };
+  const { recipe, edit, say } = useApp(), body = useApp((s) => s.body()), [res, setRes] = useState<MoveResult[] | null>(null), [err, setErr] = useState(''), [fixing, setFixing] = useState<MoveId | null>(null), sig = shapeOf(recipe), tick = useFiles((s) => s.tick);
+  // Only closed shapes can touch each other. Calling a joint free because a piece was left out would be wrong.
+  const { wait, holes } = useMemo(() => { const make = toMake(recipe, body); return { wait: make.length > 0, holes: activeParts(recipe).filter((id) => [cfg(recipe, id).file, cfg(recipe, id).fileR].some((f) => { const raw = f && !make.some((m) => m.f === f) ? getRaw(f.id) : undefined; return !!raw && raw.open > 0; })).map((id) => PARTS[id].label.toLowerCase()) }; }, [recipe, body, tick]);
+  useEffect(() => { let on = true; if (wait) { setRes(null); return; } const t = setTimeout(() => { setErr(''); const j = ask({ t: 'motion', body, recipe: drawn(rigFor(body), recipe) }); j.done.then((l) => { const r = l[0]; if (on && r && 'motion' in r) setRes(r.motion); }, (e: Error) => on && setErr(e.message)); }, 300); return () => { on = false; clearTimeout(t); }; }, [sig, body, wait]);
+  const fix = async (id: MoveId) => { setFixing(id); try { const r = (await ask({ t: 'fix', body, recipe: drawn(rigFor(body), recipe), move: id }).done)[0]; if (r && 'motion' in r && r.recipe) { const files = r.recipe.parts; edit(() => ({ ...r.recipe!, parts: Object.fromEntries(Object.entries(files).map(([k, c]) => [k, { ...c!, file: recipe.parts[k as PartId]?.file, fileR: recipe.parts[k as PartId]?.fileR }])) as Recipe['parts'] })); setRes(r.motion); say(r.solved ? 'Trimmed. You can undo this.' : 'Better, but not all the way. Try straighter edges or less volume too.'); } } catch (e) { setErr((e as Error).message); } setFixing(null); };
   return (
     <>
       <h2>Can you live in it?</h2><p className="note">Each joint is bent until two plates touch. Skin, foam and strap slack are not simulated, so see it as the best case and test with a printed piece.</p>
-      {!res && !err && <Busy>Bending the joints</Busy>}{err && <p className="alert"><Icon n="warn" />{err}</p>}
+      <Shapes />{wait && <p className="note">The joints are tested with the print shapes. You can pose and play the moves without them.</p>}
+      {holes.length > 0 && <p className="alert"><Icon n="warn" />Not tested, because the file has holes: {holes.join(', ')}.</p>}
+      {!wait && !res && !err && <Busy>Bending the joints</Busy>}{err && <p className="alert"><Icon n="warn" />{err}</p>}
       {res && <ul className="moves">{MOVES.map((m) => { const r = res.find((q) => q.id === m.id)!; return <li key={m.id} className={r.ok ? '' : 'bad'}><div className="move-top"><button className="link" onClick={() => setPose(SHOW[m.id])}>{m.label}</button><b>{r.reach >= r.max ? `${r.max}°, free` : `${r.reach}°`}</b></div><div className="arc"><span style={{ width: `${(r.reach / r.max) * 100}%` }} /><i style={{ left: `${(r.need / r.max) * 100}%` }} title={`${r.need}° needed`} /></div><p>{r.ok ? `${m.act}.` : m.short} {r.hits && `${PARTS[r.hits[0]].label} meets ${PARTS[r.hits[1]].label.toLowerCase()}.`}</p>{!r.ok && <button className="btn small" disabled={!!fixing} onClick={() => void fix(m.id)}>{fixing === m.id ? 'Trimming' : m.tip}</button>}</li>; })}</ul>}
       <p className="note">The mark on each bar is what you need for daily things.</p>
       {res && <Dances res={res} play={play} />}

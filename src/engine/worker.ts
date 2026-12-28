@@ -2,14 +2,14 @@ import type { Body } from './measures';
 import type { PartId, Recipe } from './recipe';
 import { type CutOpts, type CutPart, cutPart, keySolid, loopSolid, pinSolid } from './cut';
 import { fixMotion, type MoveId, type MoveResult, testMotion } from './motion';
-import { buildSuit } from './parts';
+import { buildSuit, plainPlate } from './parts';
 import { kernel } from './kernel';
 import { addRaw, prepare, type Raw } from './import';
-import type { Solid } from './patch';
+import { bounds, type Solid } from './patch';
 import { rigFor } from './body';
 import { getRaw } from './import';
-import { type Seat, tint, wearable, type Worn } from './wear';
-import { type Frame, type Piece, solidPiece, splitFigure } from './figure';
+import { type Seat, tint, TUBE, wearable, type Worn } from './wear';
+import { type Frame, solidPiece, splitFigure } from './figure';
 import { example, EXAMPLE, type Example } from '../sculpt/example';
 
 export type Req =
@@ -22,9 +22,9 @@ export type Req =
   | { t: 'prep'; id: string; name: string; pos: Float32Array; rgb?: Uint8Array }
   | { t: 'example'; kind: Example }
   | { t: 'split'; pos: Float32Array; code: Uint8Array; layer: Uint8Array; frame: Frame }
-  | { t: 'solid'; body: Body; recipe: Recipe; frame: Frame; piece: Piece; pos: Float32Array; rgb?: Uint8Array; id: string; name: string; most: number }
+  | { t: 'print'; body: Body; recipe: Recipe; id: PartId; pos: Float32Array; line: [number, number, number][]; how: Parameters<typeof wearable>[6]; name: string; as: string; most: number }
   | { t: 'joint'; kind: 'key' | 'pin' | 'loop25' | 'loop40'; tol: number };
-export type Res = { n: number } & ({ part: CutPart; id: PartId } | { motion: MoveResult[]; recipe?: Recipe; solved?: boolean } | { solid: Solid } | { worn: Worn } | { split: Uint8Array } | { raw: Raw; middle?: [number, number, number] | null } | { done: true } | { error: string });
+export type Res = { n: number } & ({ part: CutPart; id: PartId } | { motion: MoveResult[]; recipe?: Recipe; solved?: boolean } | { solid: Solid } | { worn: Worn } | { split: Uint8Array } | { raw: Raw } | { done: true } | { error: string });
 
 // The worker is inlined as a blob, so it cannot resolve files next to the page. The page tells it where the wasm is.
 let wasmUrl = '';
@@ -42,18 +42,18 @@ self.onmessage = async (e: MessageEvent<{ n: number; q: Req }>) => {
   try {
     if (q.t === 'prep') { const raw = prepare(q.id, q.name, q.pos, null, q.rgb); addRaw(raw); post({ raw }); post({ done: true }); return; }
     if (q.t === 'split') { post({ split: splitFigure(q.pos, q.code, q.layer, q.frame) }); post({ done: true }); return; }
-    if (q.t === 'solid') { const s = solidPiece(rigFor(q.body), q.recipe, q.frame, q.piece, q.pos, q.rgb, q.id, q.name, q.most); addRaw(s.raw); post(s); post({ done: true }); return; }
     if (q.t === 'example') { const m = example(q.kind), raw = prepare(EXAMPLE[q.kind], `Reef ${q.kind === 'helm' ? 'helmet' : q.kind === 'pauldron' ? 'shoulder' : 'forearm'}`, m.pos, null, m.rgb); addRaw(raw); post({ raw }); post({ done: true }); return; }
     const mf = await kernel(bytes);
     if (q.t === 'cut') {
       newest = n;
       for (const p of q.parts) {
-        for (const b of buildSuit(q.body, q.recipe, 5, [p.id])) { const part = cutPart(mf, b, p.opts), c = b.solid.rgb; if (c) for (const x of part.pieces) x.solid.rgb ??= tint(b.solid.pos, c, x.solid.pos); post({ part, id: p.id }); }
+        for (const b of buildSuit(q.body, q.recipe, 5, [p.id])) { const c0 = q.recipe.parts[p.id], own = b.side === 'R' && c0?.fileR ? c0.fileR : c0?.file, tube = TUBE[p.id], y = bounds(b.solid.pos), halves = own?.from?.halves && tube ? rigFor(q.body).seg[tube].at(p.id === 'helm' ? rigFor(q.body).headH * 0.5 : (y.lo[1] + y.hi[1]) / 2).cz : undefined, part = cutPart(mf, b, { ...p.opts, halves }), c = b.solid.rgb; if (c) for (const x of part.pieces) x.solid.rgb ??= tint(b.solid.pos, c, x.solid.pos); post({ part, id: p.id }); }
         await new Promise((r) => setTimeout(r)); // let a newer request interrupt this one
         if (newest !== n) return;
       }
     } else if (q.t === 'motion') post({ motion: testMotion(mf, q.body, q.recipe) });
     else if (q.t === 'fix') { const f = fixMotion(mf, q.body, q.recipe, q.move); post({ motion: f.result, recipe: f.recipe, solved: f.solved }); }
+    else if (q.t === 'print') { const rig = rigFor(q.body), { raw, middle } = solidPiece(q.pos, q.line, q.as, q.name, q.most), b = bounds(plainPlate(rig, q.recipe, q.id).pos), w = wearable(mf, rig, q.recipe, q.id, raw, { rot: 0, unit: 1, size: 1, flip: false, pos: middle.map((v, n) => v - (b.lo[n] + b.hi[n]) / 2) as Seat['pos'] }, { ...q.how, open: true }, q.name, q.as); addRaw(w.raw); post({ worn: w }); }
     else if (q.t === 'wear') { const raw = getRaw(q.src); if (!raw) throw new Error('This file is not on this device.'); const w = wearable(mf, rigFor(q.body), q.recipe, q.id, raw, q.seat, q.how, q.name, q.as); addRaw(w.raw); post({ worn: w }); }
     else post({ solid: q.kind === 'key' ? keySolid(mf, q.tol) : q.kind === 'pin' ? pinSolid(mf) : loopSolid(mf, q.kind === 'loop25' ? 25 : 40) });
     post({ done: true });

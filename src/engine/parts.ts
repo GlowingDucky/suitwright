@@ -1,10 +1,11 @@
 import type { Body } from './measures';
 import { type Bone, type Rig, type Segment, type Side, rigFor } from './body';
-import { type Feature, type PatchSpec, type Solid, type Zone, buildPatch, loft, merge, mirror, patchSize, ZONES } from './patch';
+import { type Feature, type PatchSpec, type Solid, type Zone, bounds, buildPatch, loft, merge, mirror, patchSize, ZONES } from './patch';
 import { type Flat, flatten } from './flat';
 import { corners, distance, outline, reach } from './marks';
-import { type FitReport, fitFile, getRaw, viewOf } from './import';
-import { type PartId, type Recipe, type StyleId, cfg, isOn, PART_IDS } from './recipe';
+import { addRaw, bodyKey, type FitReport, fitFile, getRaw, type Raw, viewOf } from './import';
+import { skinOf, unmade, worn } from './skins';
+import { type PartId, type Recipe, type StyleId, cfg, isOn, PART_IDS, type FileRef } from './recipe';
 import { type V3, add, cross, dot, lerp, mul, norm, rad, smooth, sub } from './vec';
 
 export interface PartDef {
@@ -405,9 +406,19 @@ export interface Built { key: string; id: PartId; side: Side; bone: string; soli
 
 const reports = new WeakMap<Solid, FitReport>();
 export const reportOf = (s: Solid) => reports.get(s);
+/** An original surface as a file reference that already sits where the screen shows it. */
+function onBody(rig: Rig, r: Recipe, id: PartId, f: FileRef): { f: FileRef; raw: Raw } | null {
+  const s = skinOf(f); if (!s || !f.from) return null; const w = worn(rig, r, s), b = bounds(plainPlate(rig, r, id).pos), pos = [0, 1, 2].map((k) => w.mid[k] - (b.lo[k] + b.hi[k]) / 2 + f.from!.pos[k]) as FileRef['pos'];
+  return { raw: w.raw, f: { ...f, rot: f.from.rot, unit: 1, size: f.from.size, pos, flip: false, from: { ...f.from, body: bodyKey(rig) } } };
+}
+/** The recipe with every such surface as an ordinary file, for work that happens elsewhere and does not know the originals. */
+export function drawn(rig: Rig, r: Recipe): Recipe {
+  const parts = { ...r.parts }; for (const p of PART_IDS) for (const k of ['file', 'fileR'] as const) { const f = parts[p]?.[k]; if (!f || !unmade(f)) continue; const q = onBody(rig, r, p, f); if (!q) continue; const id = `${f.id.slice(0, 20)}${bodyKey(rig).replace(/[^0-9a-f]/g, '0').padStart(12, '0').slice(-12)}`; if (!getRaw(id)) addRaw({ ...q.raw, id }); parts[p] = { ...parts[p]!, [k]: { ...q.f, id, from: { ...q.f.from!, look: undefined } } }; }
+  return { ...r, parts };
+}
 /** A brought-along file bent to the body, or null when this device does not have it. */
 function fromFile(rig: Rig, r: Recipe, id: PartId, right: boolean, spacing = 5): Solid | null {
-  const c = cfg(r, id), f = right ? c.fileR : c.file, all = f && getRaw(f.id), raw = all && (spacing > 6 ? viewOf(all) : all);
+  const c = cfg(r, id), f0 = right ? c.fileR : c.file, own = f0 && unmade(f0) ? onBody(rig, r, id, f0) : null, f = own?.f ?? f0, all = own?.raw ?? (f && getRaw(f.id)), raw = all && (spacing > 6 ? viewOf(all) : all);
   if (!f || !raw) return null;
   const { solid, report } = fitFile(rig, r, id, f, raw, plainPlate(rig, r, id), { w: c.w ?? 1, d: c.d ?? 1, l: c.l ?? 1, room: c.room ?? 0 });
   reports.set(solid, report); return solid;

@@ -2,15 +2,16 @@ import { readFileSync } from 'node:fs';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { rigFor } from '../src/engine/body';
 import { cutPart } from '../src/engine/cut';
-import { boneRole, FIGURE_PARTS, guessFrame, type Joint, readRig, roleAt, solidPiece, splitFigure, turned, turnFrame, upright } from '../src/engine/figure';
+import { boneRole, FIGURE_PARTS, type Frame, guessFrame, type Joint, readRig, roleAt, solidPiece, splitFigure, turned, turnFrame, upright, type V3 } from '../src/engine/figure';
 import { addRaw, bodyKey } from '../src/engine/import';
 import { kernel } from '../src/engine/kernel';
 import { makeBody } from '../src/engine/measures';
-import { buildSuit, PARTS, plainPlate } from '../src/engine/parts';
+import { buildPart, buildSuit, drawn, PARTS, plainPlate } from '../src/engine/parts';
 import { bounds, openEdges, volume } from '../src/engine/patch';
-import { cleanRecipe, DEFAULT_RECIPE, type PartId, type Recipe } from '../src/engine/recipe';
+import { cleanRecipe, DEFAULT_RECIPE, type FileRef, type PartId, type Recipe } from '../src/engine/recipe';
+import { addSkin, moved, type Skin, skinOf, unmade, worn } from '../src/engine/skins';
 import type { MF } from '../src/engine/solid';
-import { sitLump, wearable } from '../src/engine/wear';
+import { wearable } from '../src/engine/wear';
 import { NAMES, puppet } from './puppet';
 
 let mf: MF; beforeAll(async () => { mf = await kernel(async () => readFileSync('node_modules/manifold-3d/manifold.wasm') as never); });
@@ -25,15 +26,42 @@ describe('a whole rigged figure', () => {
   it('says no to a skeleton that is not a person', () => { const J: Joint[] = ['root', 'body', 'leg_1', 'leg_2', 'leg_3', 'tail'].map((name, i) => ({ name, up: i ? 0 : -1, pos: [i, 0, 0] })); expect(readRig(J)).toBeNull(); expect(readRig([])).toBeNull(); });
   for (const [names, o] of [['mixamo', { raise: 86 }], ['studio', { raise: 48, turn: 90, scale: 0.01 }], ['maya', { raise: 60, turn: -35, scale: 25 }]] as const) it(`sorts plates by ${names} bones, whatever the size and direction`, () => { const { P, R, q, F } = stand(names, o); expect(NAMES[names]).toBeDefined(); expect(right(splitFigure(q, P.codes(R.role, R.side), new Uint8Array(P.truth.length), F), P.truth)).toBeGreaterThan(0.99); }, 60000);
   it('still sorts most of it without a skeleton', () => { const { P, q } = stand('mixamo', { raise: 70 }), F = guessFrame(q), code = new Uint8Array(P.truth.length); for (let i = 0; i < code.length; i++) code[i] = roleAt(F, [q[i * 9], q[i * 9 + 1], q[i * 9 + 2]]); expect(right(splitFigure(q, code, new Uint8Array(code.length), F), P.truth)).toBeGreaterThan(0.75); }, 60000);
-  it('turns open skins into closed plates that fit a smaller person', () => {
-    const { P, R, q, F } = stand('studio'), part = splitFigure(q, P.codes(R.role, R.side), new Uint8Array(P.truth.length), F), b = makeBody({ id: 'w', name: 'w', height: 1640, weight: 58, frame: 'curved' }), rig = rigFor(b), r0: Recipe = { ...DEFAULT_RECIPE, style: 'plain', parts: {} };
-    for (const [id, side, long] of [['chest', 'L', 0], ['forearm', 'R', rig.joint.foreArm], ['shin', 'L', rig.joint.shin], ['pauldron', 'L', 0], ['boot', 'R', 0]] as [PartId, 'L' | 'R', number][]) {
-      const c = FIGURE_PARTS.indexOf(id) * 2 + (side === 'R' ? 1 : 0), sel: number[] = []; part.forEach((v, i) => { if (v === c) sel.push(i); }); const pos = new Float32Array(sel.length * 9), rgb = new Uint8Array(sel.length * 9); sel.forEach((t, j) => { pos.set(q.subarray(t * 9, t * 9 + 9), j * 9); rgb.set(P.rgb.subarray(t * 9, t * 9 + 9), j * 9); });
-      const s = solidPiece(rig, r0, F, { part: id, side }, pos, rgb, 'ab'.padEnd(32, '0'), id, 1.2e6); expect(s.raw.open, id).toBe(0); expect(openEdges(s.raw), id).toBe(0); expect(volume(s.raw), id).toBeGreaterThan(0); expect(s.raw.rgb).toHaveLength(s.raw.pos.length); if (long) { const B = bounds(s.raw.pos); expect(B.hi[1] - B.lo[1], id).toBeLessThan(long * 1.1); expect(B.hi[1] - B.lo[1], id).toBeGreaterThan(long * 0.5); }
-      const m0 = bounds(plainPlate(rig, r0, id).pos), seat = { rot: 0, unit: 1, size: 1, flip: false, pos: s.middle!.map((v, k) => v - (m0.lo[k] + m0.hi[k]) / 2) as [number, number, number] }, w = wearable(mf, rig, r0, id, s.raw, seat, { room: 0, wall: 4, open: true }, id, 'cd'.padEnd(32, '0')); expect(w.raw.open, id).toBe(0); expect(w.report.grams, id).toBeGreaterThan(40); expect(w.report.grams, id).toBeLessThan(1400); addRaw(w.raw);
-      const recipe = cleanRecipe({ ...r0, parts: { [id]: { on: true, file: { id: w.raw.id, name: id, rot: 0, unit: 1, size: 1, pos: w.pos, flip: false, madeFor: b.m.height, follow: 1, own: true, from: { id: s.raw.id, name: id, ...seat, room: 0, wall: 4, open: true, body: bodyKey(rig) } } } } })!; expect(recipe.parts[id]!.file!.from!.open).toBe(true);
-      for (const p of buildSuit(b, recipe, 5, [id])) { const k = cutPart(mf, p, { bed: [256, 256, 256], joint: 'pin', tol: 0.2, label: true }); expect(k.problem, id).toBeUndefined(); for (const x of k.pieces) expect(openEdges(x.solid), x.code).toBe(0); } expect(PARTS[id]).toBeDefined();
+  const hex = (n: number) => (n + 0xabc000).toString(16).padStart(32, '0'), plain: Recipe = { ...DEFAULT_RECIPE, style: 'plain', parts: {} };
+  /** One plate of the figure as the screen keeps it: the original triangles, with a direction and a picture place for each corner. */
+  const pick = (q: Float32Array, part: Uint8Array, F: Frame, id: PartId, side: 'L' | 'R', turn = 1): Skin => {
+    const c = FIGURE_PARTS.indexOf(id) * 2 + (side === 'R' ? 1 : 0), l: number[] = []; part.forEach((v, i) => { if (v === c) l.push(...q.subarray(i * 9, i * 9 + 9)); }); const pos = Float32Array.from(l), nrm = new Float32Array(l.length);
+    for (let i = 0; i < l.length; i += 9) { const u = [0, 1, 2].map((k) => l[i + 3 + k] - l[i + k]), v = [0, 1, 2].map((k) => l[i + 6 + k] - l[i + k]), n = [u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]], h = Math.hypot(...n) || 1; for (let e = 0; e < 3; e++) nrm.set(n.map((x) => x / h), i + e * 3); }
+    const s: Skin = { id: hex(c), name: id, part: id, side, turn, frame: F, pos, nrm, uv: new Float32Array((l.length / 3) * 2), groups: [{ start: 0, count: l.length / 3, mat: 'm' }] }; addSkin(s); return s;
+  };
+  const ref = (s: Skin, body: string, height: number): FileRef => ({ id: s.id, name: s.name, rot: 0, unit: 1, size: 1, pos: [0, 0, 0], flip: false, madeFor: height, follow: 1, from: { id: s.id, name: s.name, rot: 0, size: 1, pos: [0, 0, 0], flip: false, room: 0, wall: 4, open: true, look: true, body } });
+  const box = (p: Float32Array) => { const b = bounds(p); return b.hi.map((v, k) => v - b.lo[k]); }, people = [makeBody({ id: 's', name: 's', height: 1640, weight: 58, frame: 'curved' }), makeBody({ id: 't', name: 't', height: 2010, weight: 95, frame: 'even' })];
+
+  it('keeps the proportions of the figure on a small and on a tall person', () => {
+    const { P, R, q, F } = stand('studio'), part = splitFigure(q, P.codes(R.role, R.side), new Uint8Array(P.truth.length), F);
+    for (const b of people) {
+      const rig = rigFor(b), grow = (id: PartId) => { const s = pick(q, part, F, id, 'L'), w = worn(rig, plain, s); expect(w.pos).toHaveLength(s.pos.length); return Math.hypot(...box(w.pos)) / Math.hypot(...box(s.pos)); };
+      const all = (['helm', 'chest', 'pauldron', 'knee', 'thigh', 'shin'] as PartId[]).map((id) => [id, grow(id)] as const), mid = all.map((v) => v[1]).sort((x, y) => x - y)[2];
+      for (const [id, k] of all) { expect(k / mid, `${id} at ${b.m.height}`).toBeGreaterThan(0.8); expect(k / mid, `${id} at ${b.m.height}`).toBeLessThan(id === 'helm' ? 1.4 : 1.25); }
+      const h = worn(rig, plain, pick(q, part, F, 'helm', 'L')), hb = bounds(h.pos); expect(hb.hi[1]).toBeGreaterThan(rig.headH); expect(hb.hi[1]).toBeLessThan(rig.headH * 1.6); expect(hb.lo[1]).toBeLessThan(rig.headH * 0.45);
+      for (let i = 0; i < h.nrm!.length; i += 300) expect(Math.hypot(h.nrm![i], h.nrm![i + 1], h.nrm![i + 2])).toBeCloseTo(1, 3);
     }
   }, 120000);
-  it('sizes a helmet by the head', () => { const { P, R, q, F } = stand('maya'), part = splitFigure(q, P.codes(R.role, R.side), new Uint8Array(P.truth.length), F), rig = rigFor(makeBody({ id: 'w', name: 'w', height: 1640, weight: 58, frame: 'even' })), r0: Recipe = { ...DEFAULT_RECIPE, style: 'plain', parts: {} }, l: number[] = []; part.forEach((v, i) => { if (v === 0) l.push(...q.subarray(i * 9, i * 9 + 9)); }); const s = solidPiece(rig, r0, F, { part: 'helm', side: 'L' }, Float32Array.from(l), undefined, 'ef'.padEnd(32, '0'), 'helm', 1.2e6); expect(s.middle).toBeNull(); const seat = sitLump(s.raw, rig, r0, 'helm', 0, false), B = bounds(s.raw.pos); expect((B.hi[1] - B.lo[1]) * seat.size).toBeGreaterThan(rig.headH); expect((B.hi[1] - B.lo[1]) * seat.size).toBeLessThan(rig.headH * 1.9); }, 60000);
+  it('faces outward on both sides of the body', () => {
+    const { P, R, q, F } = stand('studio'), part = splitFigure(q, P.codes(R.role, R.side), new Uint8Array(P.truth.length), F), rig = rigFor(people[0]);
+    for (const side of ['L', 'R'] as const) { const w = worn(rig, plain, pick(q, part, F, 'shin', side)), p = w.raw.pos, x = w.raw.idx, c = rig.seg.shin; let out = 0, n = 0, same = 0; for (let i = 0; i < x.length; i += 3) { const [A, B, C] = [x[i], x[i + 1], x[i + 2]].map((v) => [p[v * 3], p[v * 3 + 1], p[v * 3 + 2]]), u = B.map((v, k) => v - A[k]), v = C.map((w2, k) => w2 - A[k]), m = [u[1] * v[2] - u[2] * v[1], 0, u[0] * v[1] - u[1] * v[0]], s = c.at(A[1]); n++; if (m[0] * (A[0] - s.cx) + m[2] * (A[2] - s.cz) > 0) out++; } for (let i = 0; i < w.pos.length; i += 3) { const s = c.at(w.pos[i + 1]); if (w.nrm![i] * (w.pos[i] - s.cx) + w.nrm![i + 2] * (w.pos[i + 2] - s.cz) > 0) same++; } expect(out / n, side).toBeGreaterThan(0.9); expect(same / (w.pos.length / 3), side).toBeGreaterThan(0.9); }
+  }, 60000);
+  it('shows the original first and makes closed shapes for the printer later', () => {
+    const { P, R, q, F } = stand('studio'), part = splitFigure(q, P.codes(R.role, R.side), new Uint8Array(P.truth.length), F), b = people[0], rig = rigFor(b);
+    for (const [id, side, long] of [['helm', 'L', 0], ['chest', 'L', 0], ['forearm', 'R', rig.joint.foreArm], ['shin', 'L', rig.joint.shin], ['pauldron', 'L', 0], ['boot', 'R', 0]] as [PartId, 'L' | 'R', number][]) {
+      const s = pick(q, part, F, id, side), r1 = cleanRecipe({ ...plain, parts: { [id]: { on: true, file: ref(s, bodyKey(rig), b.m.height) } } })!, f = r1.parts[id]!.file!; expect(f.from!.look, id).toBe(true); expect(f.from!.open, id).toBe(true); expect(unmade(f), id).toBe(true); expect(skinOf(f), id).toBe(s);
+      const w = worn(rig, r1, s), seen = buildPart(rig, r1, id, 5)!; expect(seen.idx.length, id).toBe(s.pos.length / 3); // every triangle of the maker, nothing rebuilt
+      const flat = drawn(rig, r1).parts[id]!.file!; expect(unmade(flat), id).toBe(false);
+      const go = moved(w, f.from!), at = new Float32Array(w.pos.length); for (let i = 0; i < at.length; i += 3) at.set(go.p([w.pos[i], w.pos[i + 1], w.pos[i + 2]]), i); expect(Math.abs(at[0] - w.pos[0]), id).toBeLessThan(0.01);
+      const long2 = moved(w, f.from!, { l: 1.2 }), up = new Float32Array(w.pos.length); for (let i = 0; i < up.length; i += 3) up.set(long2.p([w.pos[i], w.pos[i + 1], w.pos[i + 2]]), i); expect(box(up)[1] / box(at)[1], id).toBeCloseTo(1.2, 2); expect(box(up)[0], id).toBeCloseTo(box(at)[0], 1);
+      const made = solidPiece(at, w.line.map(go.p) as V3[], hex(900 + FIGURE_PARTS.indexOf(id)), id, 1.2e6); expect(made.raw.open, id).toBe(0); expect(openEdges(made.raw), id).toBe(0); expect(volume(made.raw), id).toBeGreaterThan(0); box(made.raw.pos).forEach((v, k) => expect(Math.abs(v - box(at)[k]), `${id} ${k}`).toBeLessThan(16)); if (long) expect(box(made.raw.pos)[1], id).toBeLessThan(long * 1.25);
+      const m0 = bounds(plainPlate(rig, r1, id).pos), done = wearable(mf, rig, r1, id, made.raw, { rot: 0, unit: 1, size: 1, flip: false, pos: made.middle.map((v, k) => v - (m0.lo[k] + m0.hi[k]) / 2) as V3 }, { room: 0, wall: 4, open: true }, id, hex(950 + FIGURE_PARTS.indexOf(id))); expect(done.raw.open, id).toBe(0); expect(done.report.grams, id).toBeGreaterThan(40); expect(done.report.grams, id).toBeLessThan(1500); addRaw(done.raw); if (id === 'helm') expect(box(done.raw.pos)[1]).toBeGreaterThan(box(at)[1] * 0.8); // the chin stays on
+      const r2 = cleanRecipe({ ...plain, parts: { [id]: { on: true, file: { ...f, id: done.raw.id, pos: done.pos, from: { ...f.from, halves: id === 'helm' } } } } })!; expect(unmade(r2.parts[id]!.file), id).toBe(false); expect(r2.parts[id]!.file!.from!.halves, id).toBe(id === 'helm');
+      for (const p of buildSuit(b, r2, 5, [id])) { const k = cutPart(mf, p, { bed: [256, 256, 256], joint: 'pin', tol: 0.2, label: true, ...(id === 'helm' ? { halves: rig.seg.helm.at(rig.headH / 2).cz } : {}) }); expect(k.problem, id).toBeUndefined(); if (id === 'helm') expect(k.pieces.length).toBeGreaterThan(1); for (const x of k.pieces) expect(openEdges(x.solid), x.code).toBe(0); } expect(PARTS[id]).toBeDefined();
+    }
+  }, 240000);
 });

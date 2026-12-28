@@ -13,6 +13,9 @@ import { type DrawMesh, toDraw, ZONES } from '../engine/patch';
 import { colorOf, type Finish, type PartId, type Recipe } from '../engine/recipe';
 import { clamp, type M4, mmul, rigidInv } from '../engine/vec';
 import { Fx } from './fx';
+import { cfg } from '../engine/recipe';
+import { moved, skinOf, worn } from '../engine/skins';
+import { onSkin, skinMaterial } from './skinmat';
 import { blobTexture, dropStudio, fabric, MAT, matTexture, paint, ruler, shared, studio, untone } from './look';
 
 export { MAT };
@@ -47,6 +50,7 @@ export class Stage {
   private recipe?: Recipe;
   private pose: Pose = POSES.stand;
   private explode = 0;
+  private offSkin?: () => void;
   private dirty = true;
   private raf = 0;
   private last = 0;
@@ -71,6 +75,7 @@ export class Stage {
     this.gl.setPixelRatio(o.dpr ?? Math.min(2, window.devicePixelRatio || 1));
     this.gl.toneMapping = THREE.ACESFilmicToneMapping; this.gl.toneMappingExposure = EXPOSURE;
     this.gl.shadowMap.enabled = true; this.gl.shadowMap.type = THREE.PCFShadowMap;
+    this.offSkin = onSkin(() => { this.dirty = true; });
     this.scene.environment = studio(this.gl); this.scene.environmentIntensity = 0.66;
     this.sun = new THREE.DirectionalLight(0xfff0da, 2.3);
     this.sun.position.set(-1.7, 3.6, 2.6); this.sun.target.position.set(0, 0.9, 0);
@@ -265,7 +270,15 @@ export class Stage {
     g.userData.zones = d.groups.map((q) => q.zone); g.userData.from = d.from;
     return g;
   }
+  /** The original surface of a brought-along character, with its own materials. */
+  private skinGeo(rig: Rig, r: Recipe, p: Built): THREE.BufferGeometry | null {
+    const c = cfg(r, p.id), f = p.side === 'R' ? (c.fileR ?? c.file) : c.file, s = skinOf(f); if (!s || !f?.from) return null;
+    const w = worn(rig, r, s), t = moved(w, f.from, c), mirrored = p.side === 'R', turn = w.flipped !== mirrored, n = w.pos.length / 3, pos = new Float32Array(n * 3), nrm = new Float32Array(n * 3), uv = new Float32Array(n * 2), sx = mirrored ? -1 : 1;
+    for (let i = 0; i < n; i++) { const o = turn && i % 3 ? i + (i % 3 === 1 ? 1 : -1) : i, a = t.p([w.pos[i * 3], w.pos[i * 3 + 1], w.pos[i * 3 + 2]]), b = t.n([w.nrm![i * 3], w.nrm![i * 3 + 1], w.nrm![i * 3 + 2]]); pos[o * 3] = a[0] * sx; pos[o * 3 + 1] = a[1]; pos[o * 3 + 2] = a[2]; nrm[o * 3] = b[0] * sx; nrm[o * 3 + 1] = b[1]; nrm[o * 3 + 2] = b[2]; uv[o * 2] = s.uv[i * 2]; uv[o * 2 + 1] = s.uv[i * 2 + 1]; }
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.BufferAttribute(nrm, 3)); g.setAttribute('uv', new THREE.BufferAttribute(uv, 2)); s.groups.forEach((q, i) => g.addGroup(q.start, q.count, i)); g.userData.skins = s.groups.map((q) => q.mat); return g;
+  }
   private dress(m: THREE.Mesh, part: PartId, r: Recipe) {
+    if (m.geometry.userData.skins) { m.material = (m.geometry.userData.skins as string[]).map((q) => { const l = skinMaterial(q); if (l.envMap !== this.scene.environment) { l.envMap = this.scene.environment; l.envMapIntensity = 1.9; l.needsUpdate = true; } return l; }); return; }
     m.material = (m.geometry.userData.zones as number[]).map((z) => this.mat(colorOf(r, part, ZONES[z]), z, r.finish, m.geometry.userData.own));
   }
 
@@ -278,7 +291,7 @@ export class Stage {
       let m = this.partMesh.get(p.key);
       if (!m) { m = new THREE.Mesh(); m.castShadow = m.receiveShadow = true; m.scale.setScalar(S); m.userData.part = p.id; m.userData.key = p.key; this.partMesh.set(p.key, m); this.bone(p.bone).add(m); }
       const g = p.solid.grid, mid = g && (Math.floor(g.nT * 0.5) * g.nS + Math.floor(g.nS / 2)) * 3; m.userData.out = g ? new THREE.Vector3(g.nrm[mid!], g.nrm[mid! + 1], g.nrm[mid! + 2]) : null;
-      m.geometry.dispose(); m.geometry = this.geo(toDraw(p.solid)); m.userData.bone = p.bone;
+      m.geometry.dispose(); m.geometry = this.skinGeo(rigFor(body), r, p) ?? this.geo(toDraw(p.solid)); m.userData.bone = p.bone;
       this.dress(m, p.id, r);
     }
     for (const [k, m] of this.partMesh) if (!seen.has(k)) { m.removeFromParent(); m.geometry.dispose(); this.partMesh.delete(k); }
@@ -415,7 +428,7 @@ export class Stage {
       const dim = this.selected && m.userData.key !== this.selected && m.userData.part !== this.selected && !String(m.userData.key).startsWith(this.selected + '-');
       const src = this.recipe; if (!src) continue;
       this.dress(m, m.userData.part, src);
-      if (dim) m.material = (m.material as THREE.Material[]).map((a) => this.ghost(a as THREE.MeshPhysicalMaterial));
+      if (dim && m.geometry.userData.skins) m.material = (m.geometry.userData.skins as string[]).map((q) => skinMaterial(q, true)); else if (dim) m.material = (m.material as THREE.Material[]).map((a) => this.ghost(a as THREE.MeshPhysicalMaterial));
     }
   }
   private ghosts = new Map<THREE.Material, THREE.MeshPhysicalMaterial>();
@@ -436,7 +449,7 @@ export class Stage {
     const r = this.canvas.getBoundingClientRect(), ray = new THREE.Raycaster();
     ray.setFromCamera(new THREE.Vector2(((x - r.left) / r.width) * 2 - 1, -((y - r.top) / r.height) * 2 + 1), this.cam);
     const h = ray.intersectObjects([...this.partMesh.values()], false)[0], g = h && (h.object as THREE.Mesh).geometry;
-    return h && h.faceIndex != null ? { key: h.object.userData.key, tri: (g.userData.from as Uint32Array)[h.faceIndex] } : null;
+    return h && h.faceIndex != null && g.userData.from ? { key: h.object.userData.key, tri: (g.userData.from as Uint32Array)[h.faceIndex] } : null;
   }
 
   /** Move the camera to frame one plate, or the whole suit. */
@@ -476,7 +489,7 @@ export class Stage {
   }
 
   dispose() {
-    this.disposed = true; cancelAnimationFrame(this.raf); this.controls?.dispose(); this.composer?.dispose(); this.fx.dispose();
+    this.disposed = true; this.offSkin?.(); cancelAnimationFrame(this.raf); this.controls?.dispose(); this.composer?.dispose(); this.fx.dispose();
     this.scene.traverse((o) => (o as THREE.Mesh).geometry?.dispose());
     for (const m of [...this.mats.values(), ...this.ghosts.values(), this.bodyMat]) m.dispose();
     dropStudio(this.gl); this.gl.dispose();

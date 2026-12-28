@@ -1,6 +1,7 @@
 import EngineWorker from './worker?worker&inline';
 import type { Req, Res } from './worker';
 import { getRaw, type Raw, refsOf } from './import';
+import { unmade } from './skins';
 import wasm from 'manifold-3d/manifold.wasm?url';
 
 let w: Worker | null = null, seq = 0;
@@ -30,7 +31,7 @@ export async function prep(id: string, name: string, pos: Float32Array, rgb?: Ui
 export function ask(q: Req, on?: (r: Res) => void): { done: Promise<Res[]>; cancel: () => void } {
   const n = ++seq, done = new Promise<Res[]>((ok, no) => open.set(n, { on, ok, no, got: [] }));
   const w0 = worker();
-  if ('recipe' in q) for (const f of refsOf(q.recipe)) { const raw = getRaw(f.id); if (raw && !sent.has(f.id)) { sent.add(f.id); w0.postMessage({ n: 0, q: { t: 'mesh', raw } }); } }
+  if ('recipe' in q) for (const f of refsOf(q.recipe)) { if (unmade(f)) continue; const raw = getRaw(f.id); if (raw && !sent.has(f.id)) { sent.add(f.id); w0.postMessage({ n: 0, q: { t: 'mesh', raw } }); } }
   if (q.t === 'wear' && !sent.has(q.src)) { const raw = getRaw(q.src); if (raw) { sent.add(q.src); w0.postMessage({ n: 0, q: { t: 'mesh', raw } }); } }
   w0.postMessage({ n, q });
   return { done, cancel: () => open.delete(n) };

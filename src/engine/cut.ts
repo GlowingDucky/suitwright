@@ -15,7 +15,7 @@ export const JOINTS = {
 } as const;
 export type JointId = keyof typeof JOINTS;
 
-export interface CutOpts { bed: V3; joint: JointId; tol: number; label: boolean }
+export interface CutOpts { bed: V3; joint: JointId; tol: number; label: boolean; /** Where a front and a back half part, so the piece opens. */ halves?: number }
 export interface Piece {
   key: string; code: string; part: PartId; side: Side; solid: Solid; volume: number; area: number;
   /** Rotation that puts the piece on the bed, rows x, y, z. */
@@ -227,11 +227,11 @@ export function cutPart(mf: MF, src: { key: string; id: PartId; side: Side; soli
   for (const shift of [0, 0.07, -0.07, 0.14, -0.14]) {
     const pl = plan(src.solid, o.bed, shift);
     if (!pl) break;
-    const planes: [number, number][] = pl.cuts.flatMap((c, a) => c.map((v) => [a, v] as [number, number]));
+    const planes: [number, number][] = [...(o.halves === undefined ? [] : [[2, o.halves] as [number, number]]), ...pl.cuts.flatMap((c, a) => (a === 2 && o.halves !== undefined ? [] : c.map((v) => [a, v] as [number, number])))];
     const r = build(mf, src, o, base, planes);
     const tiny = r.pieces.filter((p) => p.volume < 2500).length, score = tiny * 100 + r.pieces.length + r.pieces.filter((p) => !p.fits).length * 1000;
     if (score < resultScore) { result = r; resultScore = score; }
-    if (!planes.length || !tiny) break;
+    if (!pl.cuts.flat().length || !tiny) break;
   }
   return result ?? build(mf, src, o, base, []);
 }

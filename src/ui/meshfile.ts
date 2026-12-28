@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import type { SkinMat } from '../three/skinmat';
 /** Reads a phone or desktop scan. Loaders are fetched only when someone uses one. */
 export async function readMesh(f: File, colours = false): Promise<{ pos: Float32Array; idx: Uint32Array | null; rgb?: Uint8Array }> {
   const ext = f.name.split('.').pop()?.toLowerCase(), buf = await f.arrayBuffer();
@@ -23,9 +24,10 @@ export async function readMesh(f: File, colours = false): Promise<{ pos: Float32
   return thin(pos, rgb);
 }
 
+const PLAIN: SkinMat = { id: '', name: '', tint: [0.6, 0.6, 0.6], rough: 0.7, metal: 0, shine: [0, 0, 0], double: true, cut: false, bump: 1 };
 const matOf = (m: THREE.Mesh) => (Array.isArray(m.material) ? m.material[0] : m.material) as THREE.MeshStandardMaterial;
 interface Paint { d: Uint8ClampedArray; w: number; h: number; uv: string; at: [number, number, number, number]; tint: number[] }
-export interface Glb { scene: THREE.Object3D; paint: (m?: THREE.Material) => Promise<Paint | null>; credit: { author?: string; license?: string; source?: string; title?: string } }
+export interface Glb { scene: THREE.Object3D; paint: (m?: THREE.Material) => Promise<Paint | null>; /** The whole look of a material, pictures brought down to `px` on their longest side. */ skin: (m: THREE.Material | undefined, id: string, px: number, all: boolean) => Promise<SkinMat>; /** Which corner coordinates its pictures use, and how they are shifted. */ map: (m?: THREE.Material) => { uv: string; at: Paint['at'] }; credit: { author?: string; license?: string; source?: string; title?: string } }
 /**
  * Opens a GLB for its shape and its main colours. A game character can carry eighty large pictures for shine and bumps,
  * enough to run a phone out of memory, so they are taken out first and the colour pictures are read one at a time.
@@ -33,7 +35,7 @@ export interface Glb { scene: THREE.Object3D; paint: (m?: THREE.Material) => Pro
 export async function openGlb(buf: ArrayBuffer): Promise<Glb> {
   const l = new (await import('three/examples/jsm/loaders/GLTFLoader.js')).GLTFLoader(); l.setMeshoptDecoder((await import('three/examples/jsm/libs/meshopt_decoder.module.js')).MeshoptDecoder); // generators pack their files this way
   const bad = (e: unknown): never => { throw new Error(/draco|ktx|decoder/i.test(String(e)) ? 'This GLB is packed in a way that cannot be opened here. Download it again as STL or OBJ.' : 'This GLB cannot be read. Download it again, or use STL or OBJ.'); };
-  const v = new DataView(buf); if (buf.byteLength < 28 || v.getUint32(0, true) !== 0x46546c67) return { scene: (await l.parseAsync(buf, '').catch(bad)).scene, paint: async () => null, credit: {} };
+  const v = new DataView(buf); if (buf.byteLength < 28 || v.getUint32(0, true) !== 0x46546c67) return { scene: (await l.parseAsync(buf, '').catch(bad)).scene, paint: async () => null, skin: async (m, id) => ({ ...PLAIN, id, name: m?.name ?? '' }), map: () => ({ uv: 'uv', at: [0, 0, 1, 1] }), credit: {} };
   let j: any; const n = v.getUint32(12, true); try { j = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 20, n))); } catch (e) { bad(e); }
   const bin = new Uint8Array(buf, Math.min(buf.byteLength, 28 + n)), mats: any[] = j.materials ?? [], tex: any[] = j.textures ?? [], imgs: any[] = j.images ?? [], views: any[] = j.bufferViews ?? [];
   const look = mats.map((m) => { const p = m.pbrMetallicRoughness ?? {}, q = p.baseColorTexture ?? m.extensions?.KHR_materials_pbrSpecularGlossiness?.diffuseTexture, t = q && tex[q.index], im = t && imgs[t.source ?? t.extensions?.EXT_texture_webp?.source], x = q?.extensions?.KHR_texture_transform ?? {}; return { im, uv: x.texCoord ?? q?.texCoord ?? 0, at: [x.offset?.[0] ?? 0, x.offset?.[1] ?? 0, x.scale?.[0] ?? 1, x.scale?.[1] ?? 1] as Paint['at'], tint: (p.baseColorFactor ?? [1, 1, 1]) as number[] }; });
@@ -47,7 +49,21 @@ export async function openGlb(buf: ArrayBuffer): Promise<Glb> {
     if (b) try { const k0 = await createImageBitmap(new Blob([bin.slice(b.byteOffset ?? 0, (b.byteOffset ?? 0) + b.byteLength)], { type: q.im.mimeType ?? 'image/png' })), k = Math.min(1, 2048 / Math.max(k0.width, k0.height)), c = document.createElement('canvas'); c.width = Math.max(1, Math.round(k0.width * k)); c.height = Math.max(1, Math.round(k0.height * k)); const x = c.getContext('2d', { willReadFrequently: true })!; x.drawImage(k0, 0, 0, c.width, c.height); k0.close(); p = { d: x.getImageData(0, 0, c.width, c.height).data, w: c.width, h: c.height, uv: q.uv ? `uv${q.uv}` : 'uv', at: q.at, tint: srgb }; c.width = c.height = 0; } catch { /* a picture this browser cannot show */ }
     p ??= q.tint.some((c) => c < 0.999) ? { d: new Uint8ClampedArray([255, 255, 255, 255]), w: 1, h: 1, uv: '', at: [0, 0, 1, 1], tint: srgb } : null; last = { i, p }; return p;
   };
-  return { scene, paint, credit: j.asset?.extras ?? {} };
+  const orig = mats.map((m) => ({ ...m })), image = (q: any) => { const t = q && tex[q.index], im = t && imgs[t.source ?? t.extensions?.EXT_texture_webp?.source]; return im?.bufferView !== undefined ? im : null; };
+  const open = (im: any) => { const b = views[im.bufferView]; return createImageBitmap(new Blob([bin.slice(b.byteOffset ?? 0, (b.byteOffset ?? 0) + b.byteLength)], { type: im.mimeType ?? 'image/png' }), { premultiplyAlpha: 'none', colorSpaceConversion: 'none' }); };
+  const canvas = async (im: any, px: number) => { const k0 = await open(im), k = Math.min(1, px / Math.max(k0.width, k0.height)), c = document.createElement('canvas'); c.width = Math.max(4, Math.round(k0.width * k)); c.height = Math.max(4, Math.round(k0.height * k)); const x = c.getContext('2d', { willReadFrequently: false })!; x.imageSmoothingQuality = 'high'; x.drawImage(k0, 0, 0, c.width, c.height); k0.close(); return { c, x }; };
+  const pack = (c: HTMLCanvasElement, q: number) => new Promise<Blob | undefined>((ok) => c.toBlob((b) => { c.width = c.height = 0; ok(b ?? undefined); }, 'image/webp', q)), quiet = async <T,>(f: () => Promise<T>) => { try { return await f(); } catch { return undefined; } }; // a picture this browser cannot show is left out
+  const skin: Glb['skin'] = async (mt, id, px, full) => {
+    const i = mt?.userData.paint as number | undefined, m = i === undefined ? undefined : orig[i]; if (!m) return { ...PLAIN, id, name: mt?.name ?? '' };
+    const p = m.pbrMetallicRoughness ?? {}, base = image(p.baseColorTexture ?? m.extensions?.KHR_materials_pbrSpecularGlossiness?.diffuseTexture), mr = image(p.metallicRoughnessTexture), ao = image(m.occlusionTexture), nm = image(m.normalTexture), em = image(m.emissiveTexture), f = p.baseColorFactor ?? [1, 1, 1], out: SkinMat = { ...PLAIN, id, name: m.name ?? '', tint: [f[0], f[1], f[2]], rough: p.roughnessFactor ?? 1, metal: p.metallicFactor ?? (mr ? 1 : 0), double: !!m.doubleSided, cut: m.alphaMode === 'MASK' || m.alphaMode === 'BLEND', bump: m.normalTexture?.scale ?? 1, shine: em || m.emissiveFactor ? (m.emissiveFactor ?? [0, 0, 0]) : [0, 0, 0] };
+    if (base) out.colour = await quiet(async () => pack((await canvas(base, px)).c, 0.9)); if (!full) return out;
+    if (nm) out.normal = await quiet(async () => pack((await canvas(nm, px)).c, 0.94));
+    if (mr) out.orm = await quiet(async () => { // creases, roughness and metal in one picture
+      const { c, x } = await canvas(mr, px / 2), d = x.getImageData(0, 0, c.width, c.height), a = ao && ao !== mr ? await quiet(async () => { const q = await open(ao), z = document.createElement('canvas'); z.width = c.width; z.height = c.height; const y = z.getContext('2d')!; y.drawImage(q, 0, 0, c.width, c.height); q.close(); return y.getImageData(0, 0, c.width, c.height).data; }) : undefined, rf = p.roughnessFactor ?? 1, mf = p.metallicFactor ?? 1; for (let k = 0; k < d.data.length; k += 4) { d.data[k] = a ? a[k] : ao ? d.data[k] : 255; d.data[k + 1] *= rf; d.data[k + 2] *= mf; d.data[k + 3] = 255; } x.putImageData(d, 0, 0); return pack(c, 0.9);
+    });
+    if (em) out.glow = await quiet(async () => pack((await canvas(em, px / 2)).c, 0.88)); return out;
+  };
+  return { scene, paint, skin, map: (m) => { const q = m?.userData.paint === undefined ? undefined : look[m.userData.paint as number]; return { uv: q?.uv ? `uv${q.uv}` : 'uv', at: q?.at ?? [0, 0, 1, 1] }; }, credit: j.asset?.extras ?? {} };
 }
 export type Look = (v: number, out: Uint8Array, at: number) => void;
 export const pick = (p: Paint, u: number, v: number, o: Uint8Array, at: number) => { const wrap = (t: number, s: number) => { const q = Math.floor((t - Math.floor(t)) * s); return Math.min(s - 1, Math.max(0, q)); }, i = (wrap(v * p.at[3] + p.at[1], p.h) * p.w + wrap(u * p.at[2] + p.at[0], p.w)) * 4; for (let k = 0; k < 3; k++) o[at + k] = p.d[i + k] * (p.tint[k] ?? 1); };

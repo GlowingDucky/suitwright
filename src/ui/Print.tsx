@@ -13,6 +13,7 @@ import { hrs, kg, money, type Stage4, tall, useApp, whose } from '../store';
 import { Busy, copy, Icon, Rule, saveFile, Seg } from './bits';
 import { csv, guideHtml } from './guide';
 import { PrinterPicker } from './Studio';
+import { Shapes } from './Shapes';
 import { useCutting } from './useCut';
 import { usePartners } from './useData';
 
@@ -57,6 +58,7 @@ export function Print() {
       <header className="print-head"><div><h1>Print {recipe.name}</h1><p className="lead">Fitted to {whose(body)}, {tall(body.m.height, units)}. <a href="#studio-cut">Change how it is cut</a></p></div>
         <div className="totals" aria-live="polite">{busy ? <Busy>Cutting plate {total - left + 1} of {total}</Busy> : <><div className="sum"><b>{M(home.total + outside)}</b><span>{outside ? `${M(home.total)} at home, ${M(outside)} sent out` : 'if you print it all yourself'}</span></div><div><b>{kg(all.grams)}</b><span>{pieces.length} pieces</span></div><div><b>{hrs(all.hours)}</b><span>{homeP.length ? `${Math.max(1, Math.ceil(days))} days on ${machines} ${machines === 1 ? 'printer' : 'printers'}` : 'nothing to print at home'}</span></div></>}</div></header>
       {error && <p className="alert"><Icon n="warn" />{error}</p>}
+      <Shapes />
       <div className="print-grid">
         <div>
           <h2>Who prints what</h2>

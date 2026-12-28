@@ -78,17 +78,19 @@ const tube = (mf: MF, rings: V3[][]): Manifold => {
   return new mf.Manifold(new mf.Mesh({ numProp: 3, vertProperties: new Float32Array(pos), triVerts: new Uint32Array(tri) }));
 };
 /** The body with padding around it, as the solid that has to be free inside a piece. */
-function bodyCore(mf: MF, rig: Rig, id: PartId, pad: number, box: Box): Manifold {
+function bodyCore(mf: MF, rig: Rig, id: PartId, pad: number, box: Box, way = true): Manifold {
   const NA = 64, ring = (id2: SegId, y: number, th: number, g: number): V3 => { const q = rig.seg[id2].point(y, th), c = rig.seg[id2].at(y), x = q[0] - c.cx, z = q[2] - c.cz, l = Math.hypot(x, z) || 1; return [q[0] + (x / l) * g, q[1], q[2] + (z / l) * g]; };
   if (TUBE[id]) {
-    const sid = TUBE[id]!, seg = rig.seg[sid], helm = id === 'helm', y0 = box.lo[1] - 30, y1 = helm ? rig.headH * 0.995 : box.hi[1] + 30, NR = 56, rings: V3[][] = [];
+    const helm = id === 'helm', bare = helm && !way, sid = bare ? 'head' : TUBE[id]!, seg = rig.seg[sid], y0 = bare ? seg.y0 - pad * 0.5 : box.lo[1] - 30, y1 = helm ? rig.headH * 0.995 : box.hi[1] + 30, NR = 56, rings: V3[][] = [];
     for (let i = 0; i <= NR; i++) { const y = helm && i > NR - 22 ? y1 - (y1 - rig.headH * 0.62) * (1 - Math.sin(((i - (NR - 22)) / 22) * (Math.PI / 2))) : y0 + ((helm ? rig.headH * 0.62 : y1) - y0) * (i / (helm ? NR - 22 : NR)); rings.push(Array.from({ length: NA }, (_, j) => ring(sid, y, (j / NA) * Math.PI * 2, pad))); }
     if (helm) {
       // A helmet goes on from above, so nothing below the widest part of the head may be narrower than that part.
-      for (let i = NR - 1; i >= 0; i--) { const a = rings[i], b = rings[i + 1], c = seg.at(rig.headH * 0.5); for (let j = 0; j < NA; j++) { const ra = Math.hypot(a[j][0] - c.cx, a[j][2] - c.cz), rb = Math.hypot(b[j][0] - c.cx, b[j][2] - c.cz); if (i < NR - 14 && ra < rb) { a[j][0] = b[j][0]; a[j][2] = b[j][2]; } } }
+      if (!bare) for (let i = NR - 1; i >= 0; i--) { const a = rings[i], b = rings[i + 1], c = seg.at(rig.headH * 0.5); for (let j = 0; j < NA; j++) { const ra = Math.hypot(a[j][0] - c.cx, a[j][2] - c.cz), rb = Math.hypot(b[j][0] - c.cx, b[j][2] - c.cz); if (i < NR - 14 && ra < rb) { a[j][0] = b[j][0]; a[j][2] = b[j][2]; } } }
       const top = rings[NR]; rings.push(top.map((p) => [seg.at(y1).cx + (p[0] - seg.at(y1).cx) * 0.6, rig.headH + pad * 0.8, seg.at(y1).cz + (p[2] - seg.at(y1).cz) * 0.6] as V3), top.map((p) => [seg.at(y1).cx + (p[0] - seg.at(y1).cx) * 0.25, rig.headH + pad, seg.at(y1).cz + (p[2] - seg.at(y1).cz) * 0.25] as V3));
     }
-    return tube(mf, rings);
+    if (!bare) return tube(mf, rings);
+    // Only the head and neck themselves: a helmet that closes under the chin opens in halves instead.
+    const top = rig.seg.torso.y1, L = top / 1.19, dz = rig.joint.head[2], y2 = rig.headH * 0.3, y3 = Math.min(box.lo[1] - 30, -40), column = Array.from({ length: 13 }, (_, i) => { const y = y3 + ((y2 - y3) * i) / 12; return Array.from({ length: NA }, (_, j): V3 => { const q = ring('torso', clamp(rig.joint.head[1] + y, L * 1.04, top), (j / NA) * Math.PI * 2, pad); return [q[0], y, q[2] - dz]; }); }), a = tube(mf, rings), b = tube(mf, column), u = a.add(b); a.delete(); b.delete(); return u;
   }
   // Joints and hands: every body part nearby, brought into the frame of this piece as the wearer stands.
   const M = solvePose(rig, planted(rig, POSES.stand)) as Record<string, ArrayLike<number>>, bone = BONE[id]!, inv = invert(M[bone]); let out = null as Manifold | null;
@@ -157,7 +159,7 @@ function deep(mf: MF, p: Float32Array, idx: Uint32Array, wall: number): Manifold
   return any ? surface(mf, F, blur(f, dim), wall, h * 1.4) : null;
 }
 
-export interface Worn { raw: Raw; /** Nudge that puts the result exactly where it was carved, and the size it was carved at. */ pos: V3; size: number; report: { rebuilt: boolean; pierced: number; /** The body shows through where the piece should cover it. */ pokes: boolean; crumbs: number; grams: number } }
+export interface Worn { raw: Raw; /** Nudge that puts the result exactly where it was carved, and the size it was carved at. */ pos: V3; size: number; report: { rebuilt: boolean; pierced: number; /** The body shows through where the piece should cover it. */ pokes: boolean; /** Closes around the neck: it only goes on when it opens. */ narrow: boolean; crumbs: number; grams: number } }
 /** Takes the body out of a sculpt, and whatever is thicker than a wall needs to be. With `grow` it may get larger until the body no longer pokes through. */
 export function wearable(mf: MF, rig: Rig, r: Recipe, id: PartId, raw: Raw, seat0: Seat, o: { room: number; wall: number; grow?: boolean; /** Covers only some sides on purpose, so skin beside it is not a mistake. */ open?: boolean; eyes?: NonNullable<FileRef['from']>['eyes'] }, name: string, newId: string): Worn {
   const plate = plainPlate(rig, r, id), idx = raw.idx.slice(), pad = padOf(r, id, o.room), old: Manifold[] = [], t = <T extends Manifold>(m: T) => { old.push(m); return m; };
@@ -166,7 +168,7 @@ export function wearable(mf: MF, rig: Rig, r: Recipe, id: PartId, raw: Raw, seat
   if (raw.open === 0) { try { const m = t(new mf.Manifold(new mf.Mesh({ numProp: 3, vertProperties: p, triVerts: idx }))); if (m.status() === 'NoError' && m.volume() > 0) S = m; } catch { /* tangled, rebuilt below */ } }
   if (!S) { S = t(reskin(mf, p, idx)); rebuilt = true; }
   for (let go = 0; ; go++) {
-    const bx = S.boundingBox(); core = t(bodyCore(mf, rig, id, pad, { lo: [...bx.min] as V3, hi: [...bx.max] as V3 })); if (core.status() !== 'NoError') throw new Error('The body could not be taken out of this piece.');
+    const bx = S.boundingBox(); core = t(bodyCore(mf, rig, id, pad, { lo: [...bx.min] as V3, hi: [...bx.max] as V3 }, !o.open)); if (core.status() !== 'NoError') throw new Error('The body could not be taken out of this piece.');
     if (o.open) break;
     // Share of the body that sticks out through the sculpt between its own top and bottom, not counting open sides.
     const sz = bx.max.map((v, k) => v - bx.min[k]), slab = t(t(mf.Manifold.cube([sz[0], sz[1] * 0.6, sz[2]], false)).translate([bx.min[0], bx.min[1] + sz[1] * 0.2, bx.min[2]])), inside = t(core.intersect(slab)), front = TUBE[id] ? inside : t(inside.trimByPlane(...FACE(id, plate))), free = t(front.subtract(S));
@@ -179,7 +181,7 @@ export function wearable(mf: MF, rig: Rig, r: Recipe, id: PartId, raw: Raw, seat
   // Where a deep dent lets the body show, a thin layer closes it from the inside. Not near the open ends.
   let mend = -1;
   if (TUBE[id] && pierced < 0.12) {
-    const bx = S.boundingBox(), h = bx.max[1] - bx.min[1], c = mid({ lo: [...bx.min] as V3, hi: [...bx.max] as V3 }), more = t(bodyCore(mf, rig, id, pad + Math.min(3, o.wall * 0.7), { lo: [...bx.min] as V3, hi: [...bx.max] as V3 })), wide = t(S.warp((v) => { v[0] = c[0] + (v[0] - c[0]) * 1.07; v[2] = c[2] + (v[2] - c[2]) * 1.07; if (id === 'helm' && v[1] > c[1]) v[1] = c[1] + (v[1] - c[1]) * 1.07; })), [lo, hi] = id === 'helm' ? [0.26, 1.2] : [0.14, 0.9], band = t(t(mf.Manifold.cube([2000, h * (hi - lo), 2000], true)).translate([c[0], bx.min[1] + (h * (hi + lo)) / 2, c[2]]));
+    const bx = S.boundingBox(), h = bx.max[1] - bx.min[1], c = mid({ lo: [...bx.min] as V3, hi: [...bx.max] as V3 }), more = t(bodyCore(mf, rig, id, pad + Math.min(3, o.wall * 0.7), { lo: [...bx.min] as V3, hi: [...bx.max] as V3 }, !o.open)), wide = t(S.warp((v) => { v[0] = c[0] + (v[0] - c[0]) * 1.07; v[2] = c[2] + (v[2] - c[2]) * 1.07; if (id === 'helm' && v[1] > c[1]) v[1] = c[1] + (v[1] - c[1]) * 1.07; })), [lo, hi] = id === 'helm' ? [0.26, 1.2] : [0.14, 0.9], band = t(t(mf.Manifold.cube([2000, h * (hi - lo), 2000], true)).translate([c[0], bx.min[1] + (h * (hi + lo)) / 2, c[2]]));
     const layer = t(t(t(more.intersect(band)).intersect(wide)).subtract(core)), skin = t(layer.asOriginal()); if (skin.volume() > 1) { mend = skin.originalID(); cut = t(cut.add(skin)); }
   }
   if (pit) { t(pit); const holes = pit.decompose(); for (const q of holes) { t(q); const touch = t(q.intersect(core)); if (touch.volume() > Math.min(400, q.volume() * 0.02)) cut = t(cut.subtract(q)); } } // a pocket that does not reach the inside stays solid, or it would trap support
@@ -187,8 +189,9 @@ export function wearable(mf: MF, rig: Rig, r: Recipe, id: PartId, raw: Raw, seat
   const parts = cut.decompose().map(t), vol = parts.map((m) => m.volume()), total = vol.reduce((a, v) => a + v, 0); if (!(total > 500)) throw new Error('Nothing is left of this piece at this size. Make it larger.');
   const most = Math.max(...vol), keep = parts.filter((_, i) => vol[i] > most * 0.02 && vol[i] > 60), out = keep.length > 1 ? t(mf.Manifold.union(keep)) : keep[0], g = out.getMesh(), tri = plainPos(g);
   const rgb = raw.rgb ? tint(p, raw.rgb, tri, mend < 0 ? undefined : pointsOf(g, mend)) : undefined, nr = prepare(newId, name, tri, g.triVerts, rgb), c = mid(boxOf(tri)), m0 = mid(boxOf(plate.pos));
+  let narrow = false; if (id === 'helm' && o.open) { const bx = out.boundingBox(), way = t(bodyCore(mf, rig, id, padOf(r, id, 0) * 0.4, { lo: [...bx.min] as V3, hi: [...bx.max] as V3 })); narrow = t(out.intersect(way)).volume() > 1500; }
   for (const m of old) m.delete();
-  return { raw: nr, pos: c.map((v, k) => v - m0[k]) as V3, size: seat.size, report: { rebuilt, pierced, pokes: pierced > (TUBE[id] ? 0.02 : 0.08), crumbs: parts.length - keep.length, grams: Math.round(total * 1.24e-3) } };
+  return { raw: nr, pos: c.map((v, k) => v - m0[k]) as V3, size: seat.size, report: { rebuilt, pierced, pokes: pierced > (TUBE[id] ? 0.02 : 0.08), narrow, crumbs: parts.length - keep.length, grams: Math.round(total * 1.24e-3) } };
 }
 /** Points of the triangles that came from one of the solids that went into a mesh. */
 function pointsOf(g: { triVerts: Uint32Array; vertProperties: Float32Array; numProp: number; runIndex?: Uint32Array; runOriginalID?: Uint32Array }, id: number): Uint8Array {

@@ -4,6 +4,8 @@ import { rigFor } from './engine/body';
 import { prep } from './engine/client';
 import type { Body } from './engine/measures';
 import { PARTS, plainPlate } from './engine/parts';
+import { addSkin, type Skin } from './engine/skins';
+import { addSkinMat, type SkinMat } from './three/skinmat';
 import type { FileRef, PartId, Recipe } from './engine/recipe';
 
 /** Model files stay in this browser. They are never uploaded and never part of a share link. */
@@ -12,10 +14,17 @@ export const useFiles = create<Files>(() => ({ tick: 0, list: [], ready: false, 
 const note = (r: Raw) => ({ id: r.id, name: r.name, tris: r.idx.length / 3, open: r.open });
 
 let dbp: Promise<IDBDatabase | null> | null = null;
-const db = () => (dbp ??= new Promise((ok) => { try { const q = indexedDB.open('suitwright', 1); q.onupgradeneeded = () => { q.result.createObjectStore('files', { keyPath: 'id' }); q.result.createObjectStore('misc'); }; q.onsuccess = () => ok(q.result); q.onerror = () => ok(null); } catch { ok(null); } }));
+const db = () => (dbp ??= new Promise((ok) => { try { const q = indexedDB.open('suitwright', 2); q.onupgradeneeded = () => { const d = q.result; for (const n of ['files', 'skins', 'mats']) if (!d.objectStoreNames.contains(n)) d.createObjectStore(n, { keyPath: 'id' }); if (!d.objectStoreNames.contains('misc')) d.createObjectStore('misc'); }; q.onsuccess = () => ok(q.result); q.onerror = () => ok(null); } catch { ok(null); } }));
 const run = async <T>(store: string, mode: IDBTransactionMode, f: (s: IDBObjectStore) => IDBRequest<T>): Promise<T | null> => { const d = await db(); if (!d) return null; return new Promise((ok) => { try { const q = f(d.transaction(store, mode).objectStore(store)); q.onsuccess = () => ok(q.result); q.onerror = () => ok(null); } catch { ok(null); } }); };
 
 void (async () => {
+  // Original surfaces and their pictures come first: they are what the screen shows. Those of suits that are gone are cleared out.
+  let saved = ''; try { saved = Object.values(localStorage).join(' '); } catch { /* private window */ }
+  const mats = ((await run('mats', 'readonly', (s) => s.getAll())) ?? []) as SkinMat[], skins = ((await run('skins', 'readonly', (s) => s.getAll())) ?? []) as Skin[], used = new Set<string>(); let shown = 0;
+  for (const s of skins) if (saved.includes(s.id) && s.pos instanceof Float32Array) { for (const g of s.groups) used.add(g.mat); } else void run('skins', 'readwrite', (d) => d.delete(s.id));
+  for (const m of mats) if (used.has(m.id)) addSkinMat(m); else void run('mats', 'readwrite', (d) => d.delete(m.id));
+  for (const s of skins) if (saved.includes(s.id) && s.pos instanceof Float32Array) { addSkin(s); shown++; }
+  if (shown) useFiles.setState((s) => ({ tick: s.tick + 1 }));
   const all = ((await run('files', 'readonly', (s) => s.getAll())) ?? []) as Raw[], pic = (await run('misc', 'readonly', (s) => s.get('picture'))) as string | null;
   for (const r of all) if (r?.pos instanceof Float32Array && r.idx instanceof Uint32Array) addRaw(r);
   useFiles.setState((s) => ({ tick: s.tick + (all.length ? 1 : 0), list: [...s.list, ...all.filter((r) => !s.list.some((l) => l.id === r.id)).map(note)], ready: true, picture: s.picture || (pic ?? '') }));
@@ -32,6 +41,8 @@ export async function takeFile(f: File): Promise<Raw> {
   keepRaw(raw); return raw;
 }
 export function keepRaw(raw: Raw) { addRaw(raw); void run('files', 'readwrite', (s) => s.put(raw)); useFiles.setState((s) => ({ tick: s.tick + 1, list: [...s.list.filter((l) => l.id !== raw.id), note(raw)] })); }
+/** Keeps pieces of a character with their materials, so they are still there after a reload. */
+export function keepSkins(skins: Skin[], mats: SkinMat[]) { for (const s of skins) { addSkin(s); void run('skins', 'readwrite', (d) => d.put(s)); } for (const m of mats) void run('mats', 'readwrite', (d) => d.put(m)); useFiles.setState((s) => ({ tick: s.tick + 1 })); }
 export function forgetFile(id: string) { void run('files', 'readwrite', (s) => s.delete(id)); useFiles.setState((s) => ({ list: s.list.filter((l) => l.id !== id) })); }
 export function setPicture(url: string) { useFiles.setState({ picture: url }); void run('misc', 'readwrite', (s) => (url ? s.put(url, 'picture') : s.delete('picture')) as IDBRequest<unknown>); }
 

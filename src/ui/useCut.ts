@@ -12,6 +12,7 @@ import type { Partner } from '../engine/estimate';
 import { type PrintPlan, useApp } from '../store';
 import { getRaw } from '../engine/import';
 import { useFiles } from '../files';
+import { toMake } from '../sculpt/carve';
 import { usePartners } from './useData';
 
 interface Cuts { parts: Partial<Record<PartId, { sig: string; cut: CutPart[] }>>; left: number; error: string }
@@ -28,7 +29,8 @@ const sigOf = (body: Body, r: Recipe, id: PartId, o: CutOpts) => { const c = (p:
 export function useCutting() {
   const { recipe, plan, printers } = useApp(), body = useApp((s) => s.body()), shops = usePartners(), st = useCuts(), tick = useFiles((s) => s.tick);
   const ids = useMemo(() => activeParts(recipe), [recipe]);
-  const want = useMemo(() => ids.map((id) => { const opts = optsFor(id, plan, printers, shops); return { id, opts, sig: sigOf(body, recipe, id, opts) }; }), [ids, body, recipe, plan.joint, plan.tol, plan.label, plan.assign, printers, shops, tick]);
+  const lack = useMemo(() => new Set(toMake(recipe, body).map((q) => q.id)), [recipe, body, tick]); // shown, but without a shape for the printer yet
+  const want = useMemo(() => ids.filter((id) => !lack.has(id)).map((id) => { const opts = optsFor(id, plan, printers, shops); return { id, opts, sig: sigOf(body, recipe, id, opts) }; }), [ids, lack, body, recipe, plan.joint, plan.tol, plan.label, plan.assign, printers, shops, tick]);
   const todo = want.filter((w) => st.parts[w.id]?.sig !== w.sig), key = todo.map((t) => t.id + t.sig).join();
   useEffect(() => {
     if (!todo.length) { useCuts.setState({ left: 0 }); return; }
@@ -46,7 +48,7 @@ export function useCutting() {
     return () => { clearTimeout(t); job?.cancel(); };
   }, [key]);
   const fresh = want.filter((w) => st.parts[w.id]?.sig === w.sig), cuts = useMemo(() => fresh.flatMap((w) => st.parts[w.id]!.cut), [fresh.map((f) => f.sig).join(), st.parts]);
-  return { cuts, ids, busy: todo.length > 0 && !st.error, left: todo.length, total: ids.length, error: st.error, pieces: useMemo(() => cuts.flatMap((c) => c.pieces), [cuts]) };
+  return { cuts, ids, lack: lack.size, busy: todo.length > 0 && !st.error, left: todo.length, total: ids.length, error: st.error, pieces: useMemo(() => cuts.flatMap((c) => c.pieces), [cuts]) };
 }
 const meshCache = new WeakMap<Piece, PieceMesh>();
 export const pieceMesh = (p: Piece, bone: string): PieceMesh => { let m = meshCache.get(p); if (!m) meshCache.set(p, (m = { key: p.code, bone, part: p.part, mesh: toDraw(p.solid), shift: p.shift })); return m; };

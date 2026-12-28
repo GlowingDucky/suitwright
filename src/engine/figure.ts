@@ -131,43 +131,60 @@ const back = (m: M4, p: V3): V3 => { const d: V3 = [p[0] - m[12], p[1] - m[13], 
 /** The shortest turn that makes a limb hang straight down. */
 function hanging(a: V3, b: V3): (p: V3) => V3 { const d = unit(sub(b, a)), ax = cross(d, [0, -1, 0]), s = len(ax), c = -d[1]; if (s < 1e-6) return (p) => p; const k = mul(ax, 1 / s); return (p) => add(add(mul(p, c), mul(cross(k, p), s)), mul(k, dot(k, p) * (1 - c))); }
 
-export interface Piece { part: PartId; side: 'L' | 'R' }
-/** Where a piece of the figure goes on the wearer: its points and the line it is filled up to, in the frame of the bone that carries it. */
-function placed(rig: Rig, f0: Frame, q: Piece, pos: Float32Array): { p: Float32Array; line: V3[]; at: boolean } {
-  const flip = q.side === 'R' && PARTS[q.part].lr, mir = (v: V3): V3 => (flip ? [-v[0], v[1], v[2]] : v), arm = (flip ? f0.arm.R : f0.arm.L).map(mir) as Chain, leg = (flip ? f0.leg.R : f0.leg.L).map(mir) as Chain, j = rig.joint, id = q.part;
-  const M = solvePose(rig, planted(rig, POSES.stand)) as Record<string, M4>, bone = M[PARTS[id].bone + (PARTS[id].lr ? 'L' : '')], n = pos.length, out = new Float32Array(n);
-  const on = (a: V3, b: V3, own: number, limb: string, u0: number, u1: number) => { const L = len(sub(b, a)), k = own / L, R = hanging(a, b), m = M[limb], same = limb === PARTS[id].bone + 'L', go = (v: V3): V3 => { const w = mul(R(sub(v, a)), k); return same ? w : back(bone, app(m, w)); }; return { go, line: [add(a, mul(sub(b, a), u0)), add(a, mul(sub(b, a), u1))].map(go) }; };
-  let r: { go: (v: V3) => V3; line: V3[] };
-  if (id === 'upperarm') r = on(arm[0], arm[1], j.upperArm, 'armL', -0.5, 1.4); else if (id === 'pauldron') r = on(arm[0], arm[1], j.upperArm, 'armL', 0.02, 0.6);
-  else if (id === 'forearm') r = on(arm[1], arm[2], j.foreArm, 'foreL', -0.5, 1.5); else if (id === 'elbow') r = on(arm[1], arm[2], j.foreArm, 'foreL', -0.12, 0.12);
-  else if (id === 'hand') { const L = len(sub(arm[3], arm[2])); r = on(arm[2], arm[3], j.foreArm * (L / len(sub(arm[2], arm[1]))), 'handL', 0, 0.85); }
-  else if (id === 'thigh') r = on(leg[0], leg[1], j.thigh, 'thighL', -0.4, 1.4); else if (id === 'tasset') r = on(leg[0], leg[1], j.thigh, 'thighL', -0.1, 0.6);
-  else if (id === 'shin') r = on(leg[1], leg[2], j.shin, 'shinL', -0.4, 1.4); else if (id === 'knee') r = on(leg[1], leg[2], j.shin, 'shinL', -0.1, 0.1);
-  else if (id === 'boot') { const k = j.shin / len(sub(leg[2], leg[1])), w = app(M.shinL, [0, -j.shin, 0]), go = (v: V3) => back(bone, add(w, mul(sub(v, leg[2]), k))), toe: V3 = [leg[3][0], leg[2][1] - (leg[2][1] - leg[3][1]) * 0.6, leg[3][2]], heel = add(leg[2], mul(sub(leg[2], toe), 0.25)); r = { go, line: [add(leg[2], [0, len(sub(leg[2], leg[1])) * 0.5, 0]), leg[2], heel, toe].map(go) }; }
-  else { // the trunk and the head: millimetre for millimetre, by the length of the back and the width of the shoulders
-    const own = j.head[1] - j.hip[1], k = (own / (f0.head[1] - f0.hip[1]) + j.shoulder[0] / Math.max(1, Math.abs(f0.arm.L[0][0] - f0.arm.R[0][0]) / 2)) / 2;
-    if (id === 'helm') { let lo = 1e9, hi = -1e9; for (let i = 1; i < n; i += 3) { lo = Math.min(lo, pos[i]); hi = Math.max(hi, pos[i]); } const go = (v: V3) => mul(sub(v, f0.head), k), c: V3 = [f0.head[0], 0, 0]; let z = 0; for (let i = 2; i < n; i += 3) z += pos[i]; c[2] = z / (n / 3); r = { go, line: [[c[0], lo - (hi - lo) * 0.2, c[2]] as V3, [c[0], lo + (hi - lo) * 0.62, c[2]] as V3].map(go) }; }
-    else { const go = (v: V3) => add(mul(sub(v, f0.hip), k), [0, j.hip[1], j.hip[2]]), h = f0.neck[1] - f0.hip[1]; r = { go, line: [[f0.hip[0], f0.hip[1] - h * 0.6, f0.hip[2]] as V3, f0.hip, f0.neck, [f0.neck[0], f0.neck[1] + h * 0.3, f0.neck[2]] as V3].map(go) }; }
-  }
-  for (let i = 0; i < n; i += 3) { const v = r.go(mir([pos[i], pos[i + 1], pos[i + 2]])); out[i] = v[0]; out[i + 1] = v[1]; out[i + 2] = v[2]; }
-  return { p: out, line: r.line, at: id !== 'helm' };
+export interface Piece { part: PartId; side: 'L' | 'R'; /** How far a shoulder piece turns with the arm: 1 when it hangs on the arm, 0 when it sits on the trunk. */ turn?: number }
+type M3 = [V3, V3, V3]; // rows
+const at3 = (m: M3, v: V3): V3 => [dot(m[0], v), dot(m[1], v), dot(m[2], v)], mul3 = (a: M3, b: M3): M3 => a.map((r) => [0, 1, 2].map((c) => r[0] * b[0][c] + r[1] * b[1][c] + r[2] * b[2][c]) as V3) as M3, rot = (m: M4): M3 => [[m[0], m[4], m[8]], [m[1], m[5], m[9]], [m[2], m[6], m[10]]], turnBack = (m: M3): M3 => [[m[0][0], m[1][0], m[2][0]], [m[0][1], m[1][1], m[2][1]], [m[0][2], m[1][2], m[2][2]]], rows = (f: (p: V3) => V3): M3 => turnBack([f([1, 0, 0]), f([0, 1, 0]), f([0, 0, 1])]);
+/** Part of a turn: the same axis, a share of the angle. */
+function partly(m: M3, t: number): M3 {
+  const c = clamp((m[0][0] + m[1][1] + m[2][2] - 1) / 2, -1, 1), a = Math.acos(c); if (a < 1e-4 || t >= 0.999) return m; const k = unit([m[2][1] - m[1][2], m[0][2] - m[2][0], m[1][0] - m[0][1]]), A = a * t, C = Math.cos(A), S = Math.sin(A);
+  return rows((p) => add(add(mul(p, C), mul(cross(k, p), S)), mul(k, dot(k, p) * (1 - C))));
 }
-/** Widens a piece until the body fits behind it, or narrows one that would hang loose. Its length already matches the limb. */
-function settle(rig: Rig, r: Recipe, id: PartId, p: Float32Array): Float32Array {
-  if (id === 'helm') return p; // sized by the head later on
-  const tube = TUBE[id], M = solvePose(rig, planted(rig, POSES.stand)) as Record<string, M4>, bone = M[PARTS[id].bone + (PARTS[id].lr ? 'L' : '')], segs = tube ? [{ s: rig.seg[tube], m: null as M4 | null }] : (NEAR[id] ?? []).filter(([s]) => s !== 'torso').map(([s, b]) => ({ s: rig.seg[s], m: M[b] })), pad = padOf(r, id, 0) + 3.5, NL = 16, NA = 32, jump = Math.max(1, Math.floor(p.length / 3 / 50000)) * 3;
-  for (let go = 0; go < 10; go++) {
-    const gaps: number[] = []; let R = 0;
-    for (const { s, m } of segs) {
-      const far = new Float32Array(NL * NA).fill(NaN), skin = new Float32Array(NL * NA);
-      for (let i = 0; i < p.length; i += jump) { let v: V3 = [p[i], p[i + 1], p[i + 2]]; if (m) v = back(m, app(bone, v)); if (v[1] < s.y0 || v[1] > s.y1) continue; const c = s.at(v[1]), x = v[0] - c.cx, z = v[2] - c.cz, th = Math.atan2(x, z), a = ((Math.round((th / (Math.PI * 2)) * NA) % NA) + NA) % NA, l = Math.min(NL - 1, Math.floor(((v[1] - s.y0) / (s.y1 - s.y0 + 1e-6)) * NL)), q = Math.hypot(x, z), j = l * NA + a; if (!(far[j] >= q)) { far[j] = q; const k = s.point(v[1], th); skin[j] = Math.hypot(k[0] - c.cx, k[2] - c.cz); } }
-      far.forEach((q, j) => { if (q > 0) { gaps.push(q - skin[j] - pad); R += q; } });
+export interface Fit { /** Points in the frame of the bone that carries the piece. */ pos: Float32Array; nrm?: Float32Array; /** The line a solid is filled up to. */ line: V3[]; /** Mirrored on the way, so the triangles run the other way round. */ flipped: boolean }
+/**
+ * Puts a piece of the figure on the wearer. The whole figure keeps one scale, so a big shoulder stays in proportion to the
+ * chest. Only the length of each limb is matched, and a piece grows a little where the body would not fit behind it.
+ */
+export function fitSurface(rig: Rig, r: Recipe, f0: Frame, q: Piece, pos: Float32Array, nrm?: Float32Array): Fit {
+  const flip = q.side === 'R' && PARTS[q.part].lr, mir = (v: V3): V3 => (flip ? [-v[0], v[1], v[2]] : v), arm = (flip ? f0.arm.R : f0.arm.L).map(mir) as Chain, leg = (flip ? f0.leg.R : f0.leg.L).map(mir) as Chain, j = rig.joint, id = q.part, L = (c: Chain, i: number) => len(sub(c[i + 1], c[i]));
+  const back1 = (j.head[1] - j.hip[1]) / Math.max(1, f0.head[1] - f0.hip[1]), wide = j.shoulder[0] / Math.max(1, Math.abs(f0.arm.L[0][0] - f0.arm.R[0][0]) / 2), all = [back1, wide, j.thigh / L(leg, 0), j.shin / L(leg, 1), (j.upperArm + j.foreArm) / (L(arm, 0) + L(arm, 1))].sort((a, b) => a - b), g = all[2];
+  const M = solvePose(rig, planted(rig, POSES.stand)) as Record<string, M4>, name = PARTS[id].bone + (PARTS[id].lr ? 'L' : ''), bone = M[name], inv = turnBack(rot(bone)), W = (m: M3) => mul3(inv, m);
+  // Everything comes down to one matrix and two points: where it was fixed on the figure, and where that is on the wearer.
+  let A: M3, from: V3, to: V3, line: V3[];
+  const limb = (a: V3, b: V3, own: number, on: string, u0: number, u1: number, long: boolean) => { const R = rows(hanging(a, b)), s: V3 = [g, long ? own / len(sub(b, a)) : g, g]; A = W(mul3(rot(M[on]), [mul(R[0], s[0]), mul(R[1], s[1]), mul(R[2], s[2])])); from = a; to = back(bone, app(M[on], [0, 0, 0])); line = [u0, u1].map((u) => add(a, mul(sub(b, a), u))); };
+  if (id === 'upperarm') limb(arm[0], arm[1], j.upperArm, 'armL', -0.5, 1.4, true); else if (id === 'forearm') limb(arm[1], arm[2], j.foreArm, 'foreL', -0.5, 1.5, true); else if (id === 'elbow') limb(arm[1], arm[2], j.foreArm, 'foreL', -0.12, 0.12, false);
+  else if (id === 'hand') limb(arm[2], arm[3], 1, 'handL', 0, 0.85, false); else if (id === 'thigh') limb(leg[0], leg[1], j.thigh, 'thighL', -0.4, 1.4, true); else if (id === 'tasset') limb(leg[0], leg[1], j.thigh, 'thighL', -0.1, 0.6, false);
+  else if (id === 'shin') limb(leg[1], leg[2], j.shin, 'shinL', -0.4, 1.4, true); else if (id === 'knee') limb(leg[1], leg[2], j.shin, 'shinL', -0.1, 0.1, false);
+  else if (id === 'pauldron') { const R = partly(mul3(rot(M.armL), rows(hanging(arm[0], arm[1]))), q.turn ?? 1); A = W(R.map((v) => mul(v, g)) as M3); from = arm[0]; to = back(bone, app(M.armL, [0, 0, 0])); line = [0.02, 0.6].map((u) => add(arm[0], mul(sub(arm[1], arm[0]), u))); }
+  else if (id === 'boot') { A = W([[g, 0, 0], [0, g, 0], [0, 0, g]]); from = leg[2]; to = back(bone, app(M.shinL, [0, -j.shin, 0])); const toe: V3 = [leg[3][0], leg[2][1] - (leg[2][1] - leg[3][1]) * 0.6, leg[3][2]]; line = [add(leg[2], [0, L(leg, 1) * 0.5, 0]), leg[2], add(leg[2], mul(sub(leg[2], toe), 0.25)), toe]; }
+  else if (id === 'helm') { A = [[g, 0, 0], [0, g, 0], [0, 0, g]]; from = f0.head; to = [0, 0, 0]; let lo = 1e9, hi = -1e9, z = 0; for (let i = 0; i < pos.length; i += 3) { lo = Math.min(lo, pos[i + 1]); hi = Math.max(hi, pos[i + 1]); z += pos[i + 2]; } z /= pos.length / 3; line = [[f0.head[0], lo - (hi - lo) * 0.2, z], [f0.head[0], lo + (hi - lo) * 0.62, z]]; }
+  else { const h = f0.neck[1] - f0.hip[1]; A = [[(g + wide) / 2, 0, 0], [0, back1, 0], [0, 0, g]]; from = f0.hip; to = [0, j.hip[1], j.hip[2]]; line = [[f0.hip[0], f0.hip[1] - h * 0.6, f0.hip[2]], f0.hip, f0.neck, [f0.neck[0], f0.neck[1] + h * 0.3, f0.neck[2]]]; }
+  const go = (v: V3): V3 => add(at3(A!, sub(v, from!)), to!), n = pos.length, p = new Float32Array(n);
+  for (let i = 0; i < n; i += 3) { const v = go(mir([pos[i], pos[i + 1], pos[i + 2]])); p[i] = v[0]; p[i + 1] = v[1]; p[i + 2] = v[2]; }
+  const S = settle(rig, r, id, p), out = line!.map((v) => (id === 'helm' ? S.move(go(v)) : go(v))); let m: Float32Array | undefined;
+  if (nrm) { const c0 = turnBack(A!), C: M3 = turnBack([cross(c0[1], c0[2]), cross(c0[2], c0[0]), cross(c0[0], c0[1])]), k = S.k; m = new Float32Array(n); for (let i = 0; i < n; i += 3) { const v = at3(C, mir([nrm[i], nrm[i + 1], nrm[i + 2]])), u = unit(S.round ? [v[0] / k, v[1], v[2] / k] : v); m[i] = u[0]; m[i + 1] = u[1]; m[i + 2] = u[2]; } }
+  return { pos: p, nrm: m, line: out, flipped: flip };
+}
+/** Widens a piece until the body fits behind it, within reason, or narrows one that would hang loose. Changes `p`. */
+function settle(rig: Rig, r: Recipe, id: PartId, p: Float32Array): { k: number; round: boolean; move: (v: V3) => V3 } {
+  const helm = id === 'helm', tube = helm ? 'head' as const : TUBE[id], M = solvePose(rig, planted(rig, POSES.stand)) as Record<string, M4>, bone = M[PARTS[id].bone + (PARTS[id].lr ? 'L' : '')], segs = tube ? [{ s: rig.seg[tube], m: null as M4 | null }] : (NEAR[id] ?? []).filter(([s]) => s !== 'torso').map(([s, b]) => ({ s: rig.seg[s], m: M[b] })), pad = padOf(r, id, 0) + (helm ? 2.5 : 3), NL = 16, NA = 32, jump = Math.max(1, Math.floor(p.length / 3 / 50000)) * 3, H = rig.headH;
+  const most = helm ? 1.45 : tube ? 1.4 : 1.12; let size = 1, off: V3 = [0, 0, 0]; const mid: V3 = [0, H * 0.5, 0], scale = (k: number) => { for (let i = 0; i < p.length; i += 3) { if (helm) for (let a = 0; a < 3; a++) p[i + a] = mid[a] + (p[i + a] - mid[a]) * k; else if (tube) { const s = segs[0].s, c = s.at(clamp(p[i + 1], s.y0, s.y1)); p[i] = c.cx + (p[i] - c.cx) * k; p[i + 2] = c.cz + (p[i + 2] - c.cz) * k; } else for (let a = 0; a < 3; a++) p[i + a] *= k; } size *= k; if (helm) off = off.map((v, a) => mid[a] + (v - mid[a]) * k) as V3; };
+  const shift = (d: V3) => { for (let i = 0; i < p.length; i++) p[i] += d[i % 3]; off = add(off, d); };
+  for (let turn = 0; turn < 12; turn++) {
+    if (helm) { // the shell above the crown, spikes and crests aside, sits just over the padding
+      const tops = new Map<number, number>(); for (let i = 0; i < p.length; i += jump) if (Math.hypot(p[i], p[i + 2]) < H * 0.24) { const k = Math.round(p[i] / 9) * 100 + Math.round(p[i + 2] / 9); if (!((tops.get(k) ?? -1e9) >= p[i + 1])) tops.set(k, p[i + 1]); }
+      const l = [...tops.values()].sort((a, b) => a - b); if (l.length > 8) { const d = H + pad + 4 - l[Math.floor(l.length * 0.35)]; shift([0, clamp(d, -40, 60), 0]); }
     }
-    if (gaps.length < 10) return p; gaps.sort((a, b) => a - b); const mean = R / gaps.length, tight = gaps[Math.floor(gaps.length * 0.1)], half = gaps[gaps.length >> 1]; let k = 1;
-    if (tight < -0.8) k = 1 + clamp(-tight / mean, 0.008, 0.12); else if (tube && half > 32 && tight > 6) k = 1 - clamp(Math.min(half - 30, tight - 4) / mean, 0.008, 0.12); if (k === 1) return p;
-    const s = segs[0].s; p = p.slice(); for (let i = 0; i < p.length; i += 3) { if (tube) { const c = s.at(clamp(p[i + 1], s.y0, s.y1)); p[i] = c.cx + (p[i] - c.cx) * k; p[i + 2] = c.cz + (p[i + 2] - c.cz) * k; } else { p[i] *= k; p[i + 1] *= k; p[i + 2] *= k; } }
+    const gaps: number[] = [], front: number[] = [], rear: number[] = []; let R = 0;
+    for (const { s, m } of segs) {
+      const far = new Float32Array(NL * NA).fill(NaN), skin = new Float32Array(NL * NA), y0 = helm ? H * 0.2 : s.y0, y1 = helm ? H * 0.86 : s.y1;
+      for (let i = 0; i < p.length; i += jump) { let v: V3 = [p[i], p[i + 1], p[i + 2]]; if (m) v = back(m, app(bone, v)); if (v[1] < y0 || v[1] > y1) continue; const c = s.at(v[1]), x = v[0] - c.cx, z = v[2] - c.cz, th = Math.atan2(x, z), a = ((Math.round((th / (Math.PI * 2)) * NA) % NA) + NA) % NA, l = Math.min(NL - 1, Math.floor(((v[1] - y0) / (y1 - y0 + 1e-6)) * NL)), e = Math.hypot(x, z), o = l * NA + a; if (!(far[o] >= e)) { far[o] = e; const k = s.point(v[1], th); skin[o] = Math.hypot(k[0] - c.cx, k[2] - c.cz); } }
+      far.forEach((e, o) => { if (e > 0) { const d = e - skin[o] - pad, a = o % NA; gaps.push(d); R += e; if (a <= 4 || a >= NA - 4) front.push(d); if (Math.abs(a - NA / 2) <= 4) rear.push(d); } });
+    }
+    if (gaps.length < 10) break; const by = (l: number[], t: number) => l.sort((a, b) => a - b)[Math.floor(l.length * t)], mean = R / gaps.length, tight = by(gaps, helm ? 0.035 : 0.12), half = by(gaps, 0.5);
+    if (helm && front.length > 6 && rear.length > 6) { const d = (by(rear, 0.2) - by(front, 0.2)) / 2; if (Math.abs(d) > 1.5 && Math.abs(off[2]) < 45) shift([0, 0, clamp(d, -15, 15)]); }
+    if (tight < -0.8 && size < most) scale(Math.min(most / size, 1 + clamp(-tight / mean, 0.008, 0.1))); else if (tube && !helm && half > 45 && tight > 8 && size > 0.8) scale(1 - clamp(Math.min(half - 42, tight - 6) / mean, 0.008, 0.08)); else if (!helm || turn > 3) break;
   }
-  return p;
+  return { k: size, round: !!tube && !helm, move: (v) => add(mul(v, size), off) };
 }
 
 const NONE = 9e9;
@@ -210,7 +227,7 @@ export function fillTo(p: Float32Array, rgb: Uint8Array | undefined, line: V3[],
   for (let z = 1; z < D[2] - 1; z++) for (let y = 1; y < D[1] - 1; y++) for (let x = 1; x < X - 1; x++) {
     const i = x + X * y + Y * z, d = F[i]; if (d === NONE) { F[i] = ((120 - S[i]) / 120) * 1.6 * h; continue; } if (C) flag[i] = 1;
     const v: V3 = [o[0] + x * h, o[1] + y * h, o[2] + z * h], e = sub(v, on(v)), l = len(e) || 1, k = (2.2 * h) / l, j = cellAt(clamp(v[0] + e[0] * k, o[0], o[0] + (X - 1) * h), clamp(v[1] + e[1] * k, o[1], o[1] + (D[1] - 1) * h), clamp(v[2] + e[2] * k, o[2], o[2] + (D[2] - 1) * h));
-    if (B[j]) F[i] = -Math.max(Math.abs(d), 0.7 * h); else if (d < 0 && !B[i] && S[i] < 20) F[i] = Math.abs(d); // the back of a flap that nothing filled
+    if (B[j] || S[i] > 205) F[i] = -Math.max(Math.abs(d), 0.5 * h); else if (S[i] < 42) F[i] = Math.max(Math.abs(d), 0.35 * h); // far from the filled edge a stray face has no say
   }
   for (let i = 0; i < N; i++) if (F[i] === NONE) F[i] = 1.6 * h;
   return nets(F, D, o, h, C, flag);
@@ -242,9 +259,9 @@ function nets(F: Float32Array, D: number[], o: number[], h: number, C?: Uint8Arr
   return { pos: Float32Array.from(P), idx: Uint32Array.from(I), ...(C ? { rgb: Uint8Array.from(K) } : {}) };
 }
 
-/** One piece of the figure as a solid, and where its middle goes on the wearer. */
-export function solidPiece(rig: Rig, r: Recipe, f: Frame, q: Piece, pos: Float32Array, rgb: Uint8Array | undefined, id: string, name: string, most = 3e6): { raw: Raw; middle: V3 | null } {
-  const { p, line, at: set } = placed(rig, f, q, pos), s = fillTo(settle(rig, r, q.part, p), rgb, line, most); if (s.idx.length < 300) throw new Error('There is too little surface here to make a piece of.');
+/** One fitted piece as a solid that can be hollowed, around its own middle, and where that middle is. */
+export function solidPiece(p: Float32Array, line: V3[], id: string, name: string, most = 6e6): { raw: Raw; middle: V3 } {
+  const s = fillTo(p, undefined, line, most); if (s.idx.length < 300) throw new Error('There is too little surface here to make a piece of.');
   const lo: V3 = [1e9, 1e9, 1e9], hi: V3 = [-1e9, -1e9, -1e9]; for (let i = 0; i < s.pos.length; i++) { const k = i % 3; lo[k] = Math.min(lo[k], s.pos[i]); hi[k] = Math.max(hi[k], s.pos[i]); }
-  return { raw: prepare(id, name, s.pos, s.idx, s.rgb), middle: set ? (lo.map((v, k) => (v + hi[k]) / 2) as V3) : null };
+  return { raw: prepare(id, name, s.pos, s.idx, s.rgb), middle: lo.map((v, k) => (v + hi[k]) / 2) as V3 };
 }

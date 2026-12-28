@@ -5,6 +5,7 @@ import { online } from '../api';
 import { kg, money, uid, useApp } from '../store';
 import { Busy, Dialog, Icon, Seg } from './bits';
 import { go } from './route';
+import { Shapes } from './Shapes';
 import { useCutting } from './useCut';
 import { usePartners } from './useData';
 
@@ -19,6 +20,7 @@ export function Shops() {
     <section className="wrap shops">
       <h1>Have it printed</h1><p className="lead">Compare what each shop would charge for {recipe.name}. A bigger bed also means fewer seams to fill.</p>
       {shops.some((s) => s.sample) && <p className="alert soft"><Icon n="warn" />These four shops are examples, to show how quotes work. Add a shop you know, or your own printers, with the button below.</p>}
+      <Shapes />
       <div className="feed-tools"><Seg label="Pieces to compare" value={scope} options={[['all', `Whole suit, ${pieces.length} pieces`], ['big', 'Only the big plates'], ['chosen', 'What I marked']]} onChange={setScope} /><Seg label="Finish" value={plan.finish} options={FINISHES as Record<FinishId, string>} onChange={(finish) => setPlan({ finish })} /></div>
       {busy && <Busy>Cutting the suit to get real weights</Busy>}
       {!busy && !list.length && <p className="empty">No pieces marked. Set pieces to a shop on the Print page first.</p>}
