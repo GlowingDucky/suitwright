@@ -25,6 +25,10 @@ export interface FileRef {
   madeFor: number; follow: number;
   /** Colour zone per smooth area. */
   areas?: Record<string, number>;
+  /** Shows the colours that came with the file in place of yours. */
+  own?: boolean;
+  /** This piece was carved to the wearer out of a solid sculpt: which one, how it sat, and the extra room in mm. */
+  from?: { id: string; name: string; rot: number; size: number; pos: [number, number, number]; flip: boolean; room: number; wall: number; /** Openings to see through, for a helmet: two holes or one slit, millimetres above eye height, how high and wide. */ eyes?: { two: boolean; y: number; h: number; w: number }; /** Fingerprint of the body it was carved for. */ body: string };
   /** Where the maker offers it, so others can get their own copy. */
   url?: string;
 }
@@ -101,6 +105,8 @@ function cleanFile(f: any): FileRef | null {
   if (!f || typeof f !== 'object' || !/^[0-9a-f]{16,64}$/.test(f.id)) return null;
   const o: FileRef = { id: f.id, name: String(f.name ?? 'file').slice(0, 80), rot: Math.round(N(f.rot, 0, 23, 0)), unit: N(f.unit, 0.01, 1000, 1), size: N(f.size, 0.4, 2.5, 1), pos: [0, 1, 2].map((i) => N(f.pos?.[i], -300, 300, 0)) as FileRef['pos'], flip: !!f.flip, madeFor: N(f.madeFor, 1200, 2200, 1780), follow: N(f.follow, 0, 1, 1) };
   if (f.areas && typeof f.areas === 'object') { o.areas = {}; for (const k of Object.keys(f.areas).slice(0, 255)) if (/^\d{1,3}$/.test(k)) o.areas[k] = Math.round(N(f.areas[k], 0, 3, 0)); }
+  if (f.own === true) o.own = true;
+  const s = f.from; if (s && typeof s === 'object' && /^[0-9a-f]{16,64}$/.test(s.id)) o.from = { id: s.id, name: String(s.name ?? 'file').slice(0, 80), rot: Math.round(N(s.rot, 0, 23, 0)), size: N(s.size, 1e-6, 1e6, 1), pos: [0, 1, 2].map((i) => N(s.pos?.[i], -300, 300, 0)) as FileRef['pos'], flip: !!s.flip, room: N(s.room, -10, 60, 0), wall: N(s.wall, 2, 40, 5), body: /^[0-9a-z]{1,16}$/.test(s.body) ? s.body : '', ...(s.eyes && typeof s.eyes === 'object' ? { eyes: { two: s.eyes.two !== false, y: N(s.eyes.y, -60, 60, 0), h: N(s.eyes.h, 8, 60, 22), w: N(s.eyes.w, 20, 160, 46) } } : {}) };
   if (typeof f.url === 'string' && /^https:\/\/[^\s"'<>]{4,300}$/.test(f.url)) o.url = f.url;
   return o;
 }
@@ -134,7 +140,7 @@ export function cleanRecipe(x: unknown): Recipe | null {
       for (const z of ZONES) if (typeof c.tint[z] === 'string') q.tint[z] = hex(c.tint[z], D.colors[z]);
     }
     const f = cleanFile(c.file), g = cleanFile(c.fileR); if (f) q.file = f; if (f && g) q.fileR = g;
-    if (Array.isArray(c.marks)) { const l = c.marks.slice(0, 40).map(cleanMark).filter((m: Mark | null): m is Mark => !!m); if (l.length) q.marks = l; }
+    if (Array.isArray(c.marks)) { const l = c.marks.slice(0, 64).map(cleanMark).filter((m: Mark | null): m is Mark => !!m); if (l.length) q.marks = l; }
     for (const k of ['top', 'low'] as const) if (Array.isArray(c[k]) && c[k].length === 7) q[k] = c[k].map((v: unknown) => num(v, -80, 80, 0));
     if (p === 'helm' && c.slit === false) q.slit = false;
     parts[p] = q;

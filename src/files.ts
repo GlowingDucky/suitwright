@@ -1,6 +1,7 @@
 import { create } from 'zustand';
-import { addRaw, autoPlace, getRaw, guessPiece, prepare, type Raw } from './engine/import';
+import { addRaw, autoPlace, getRaw, guessPiece, type Raw } from './engine/import';
 import { rigFor } from './engine/body';
+import { prep } from './engine/client';
 import type { Body } from './engine/measures';
 import { PARTS, plainPlate } from './engine/parts';
 import type { FileRef, PartId, Recipe } from './engine/recipe';
@@ -27,7 +28,7 @@ async function fingerprint(buf: ArrayBuffer): Promise<string> {
 export async function takeFile(f: File): Promise<Raw> {
   const id = await fingerprint(await f.arrayBuffer()), have = getRaw(id);
   if (have) return have;
-  const { readMesh } = await import('./ui/meshfile'), m = await readMesh(f), raw = prepare(id, f.name.slice(0, 80), m.pos, m.idx);
+  const { readMesh } = await import('./ui/meshfile'), m = await readMesh(f, true), raw = await prep(id, f.name.slice(0, 80), m.pos, m.rgb);
   keepRaw(raw); return raw;
 }
 export function keepRaw(raw: Raw) { addRaw(raw); void run('files', 'readwrite', (s) => s.put(raw)); useFiles.setState((s) => ({ tick: s.tick + 1, list: [...s.list.filter((l) => l.id !== raw.id), note(raw)] })); }

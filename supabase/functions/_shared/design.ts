@@ -1,4 +1,4 @@
-import { LIMITS, question, RULES } from './ask.ts';
+import { FIND, LIMITS, question, RULES } from './ask.ts';
 
 type Pic = { type: string; data: string };
 export interface Env { key: string; model?: string }
@@ -14,16 +14,24 @@ const pic = (p: unknown): Pic | null | false => {
  * instructions, so this cannot be used for anything but armour. Pictures are passed on and not kept.
  */
 export async function design(body: unknown, env: Env, signal?: AbortSignal): Promise<Response> {
-  const b = (body ?? {}) as Record<string, unknown>, picture = pic(b.picture), render = pic(b.render), words = typeof b.words === 'string' ? b.words.slice(0, LIMITS.words) : '', old = typeof b.design === 'string' ? b.design : undefined;
-  if (picture === false || render === false) return no(400, 'picture');
+  const b = (body ?? {}) as Record<string, unknown>, pictures = (Array.isArray(b.pictures) ? b.pictures : []).slice(0, 4).map(pic), render = pic(b.render), words = typeof b.words === 'string' ? b.words.slice(0, LIMITS.words) : '', old = typeof b.design === 'string' ? b.design : undefined;
+  if (pictures.some((p) => !p) || render === false) return no(400, 'picture');
   if (old !== undefined && old.length > LIMITS.design) return no(400, 'size');
-  if (!words.trim() && !picture && old === undefined) return no(400, 'empty');
-  const text = question({ words, follow: b.follow === 'close' ? 'close' : 'mood', picture: !!picture, design: old, render: !!render });
-  const images = [picture, render].filter((p): p is Pic => !!p).map((p) => ({ type: 'image', source: { type: 'base64', media_type: p.type, data: p.data } }));
+  if (!words.trim() && !pictures.length && old === undefined) return no(400, 'empty');
+  const text = question({ words, follow: b.follow === 'close' ? 'close' : 'mood', pictures: pictures.length, only: (Array.isArray(b.only) ? b.only : []).filter((p): p is string => typeof p === 'string').slice(0, 20), design: old, render: !!render });
+  return tell([...pictures, render].filter((p): p is Pic => !!p), RULES, text, 32000, env, signal);
+}
+/** Marks the separate pieces in a few pictures. */
+export async function find(body: unknown, env: Env, signal?: AbortSignal): Promise<Response> {
+  const l = (body as { pictures?: unknown[] })?.pictures, p = (Array.isArray(l) ? l : []).slice(0, 6).map(pic); if (!p.length || p.some((q) => !q)) return no(400, 'picture');
+  return tell(p as Pic[], FIND, 'Mark the pieces.', 8000, env, signal);
+}
+async function tell(pics: Pic[], system: string, text: string, max: number, env: Env, signal?: AbortSignal): Promise<Response> {
+  const images = pics.map((p) => ({ type: 'image', source: { type: 'base64', media_type: p.type, data: p.data } }));
   const r = await fetch('https://api.anthropic.com/v1/messages', {
     method: 'POST', signal,
     headers: { authorization: `Bearer ${env.key}`, 'anthropic-version': '2026-10-21', 'content-type': 'application/json' },
-    body: JSON.stringify({ model: env.model || 'claude-sonnet-5-6', max_tokens: 24000, stream: true, system: [{ type: 'text', text: RULES, cache_control: { type: 'ephemeral' } }], messages: [{ role: 'user', content: [...images, { type: 'text', text }] }] }),
+    body: JSON.stringify({ model: env.model || 'claude-sonnet-5-6', max_tokens: max, stream: true, system: [{ type: 'text', text: system, cache_control: { type: 'ephemeral' } }], messages: [{ role: 'user', content: [...images, { type: 'text', text }] }] }),
   });
   if (!r.ok || !r.body) { console.error('AI answered', r.status, (await r.text().catch(() => '')).slice(0, 400)); return no(r.status === 429 || r.status === 529 ? 429 : 502, r.status === 429 || r.status === 529 ? 'busy' : 'ai'); }
   return new Response(r.body.pipeThrough(textOnly()), { headers: { 'content-type': 'text/plain; charset=utf-8', 'cache-control': 'no-store' } });

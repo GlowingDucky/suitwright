@@ -9,9 +9,11 @@
     "build:single": "SINGLE=1 vite build --outDir dist-single",
     "preview": "vite preview",
     "test": "vitest run",
-    "typecheck": "tsc --noEmit"
+    "typecheck": "tsc --noEmit",
+    "serve": "node --env-file-if-exists=.env.local --env-file-if-exists=.env server/serve.ts"
   },
   "dependencies": {
+    "@fal-ai/client": "^1.11.0",
     "@fontsource-variable/archivo": "^6.0.1",
     "@fontsource-variable/shantell-sans": "^6.0.1",
     "@mediapipe/pose": "^0.5.1675469404",

@@ -9,13 +9,16 @@ export interface Version { id: string; label: string; recipe: Recipe }
 interface S {
   /** undefined while looking, null when this page has no AI. */
   ai: Ai | null | undefined;
-  words: string; follow: 'close' | 'mood'; picture: { blob: Blob; url: string } | null;
+  words: string; follow: 'close' | 'mood'; /** Up to four pictures: different sides, or different sources. */
+  pictures: { blob: Blob; url: string }[];
+  /** Only these pieces, or none for a full suit. */
+  only: PartId[];
   busy: null | { kind: 'new' | 'change'; pieces: PartId[]; writing: boolean };
   /** The piece that came in last, with a count so the same piece can arrive twice. */
   last: { id: PartId; n: number } | null;
   draft: string; versions: Version[]; at: string; done: Done | null; error: { code: Fail | 'said'; text: string; kept: boolean } | null;
 }
-export const useAi = create<S>(() => ({ ai: undefined, words: '', follow: 'mood', picture: null, busy: null, last: null, draft: '', versions: [], at: '', done: null, error: null }));
+export const useAi = create<S>(() => ({ ai: undefined, words: '', follow: 'mood', pictures: [], only: [], busy: null, last: null, draft: '', versions: [], at: '', done: null, error: null }));
 const put = useAi.setState, get = useAi.getState;
 export const look = () => { if (get().ai === undefined) void connect().then((ai) => put({ ai }), () => put({ ai: null })); };
 
@@ -27,16 +30,18 @@ const SAY: Record<Fail, string> = {
 };
 
 /** Pictures are made smaller here, which also drops the place and time a phone hides in them. */
-export async function setPicture(f: File | null) {
-  const old = get().picture; if (old) URL.revokeObjectURL(old.url);
-  if (!f) { put({ picture: null }); return true; }
+export async function shrink(f: Blob, most: number): Promise<Blob | null> {
   try {
-    const b = await createImageBitmap(f), k = Math.min(1, 1400 / Math.max(b.width, b.height)), c = document.createElement('canvas'); c.width = Math.max(1, Math.round(b.width * k)); c.height = Math.max(1, Math.round(b.height * k));
-    const x = c.getContext('2d')!; x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.drawImage(b, 0, 0, c.width, c.height);
-    const blob = await new Promise<Blob | null>((ok) => c.toBlob(ok, 'image/jpeg', 0.88)); if (!blob) throw new Error();
-    put({ picture: { blob, url: URL.createObjectURL(blob) } }); return true;
-  } catch { put({ picture: null }); return false; }
+    const b = await createImageBitmap(f), k = Math.min(1, most / Math.max(b.width, b.height)), c = document.createElement('canvas'); c.width = Math.max(1, Math.round(b.width * k)); c.height = Math.max(1, Math.round(b.height * k));
+    const x = c.getContext('2d')!; x.fillStyle = '#fff'; x.fillRect(0, 0, c.width, c.height); x.imageSmoothingQuality = 'high'; x.drawImage(b, 0, 0, c.width, c.height); b.close();
+    return await new Promise<Blob | null>((ok) => c.toBlob(ok, 'image/jpeg', 0.9));
+  } catch { return null; }
 }
+/** Adds pictures. False when one of them could not be read. */
+export async function addPictures(l: File[]) {
+  let ok = true; for (const f of l) { const blob = await shrink(f, 1400); if (!blob) { ok = false; continue; } put((s) => ({ pictures: s.pictures.length < 4 ? [...s.pictures, { blob, url: URL.createObjectURL(blob) }] : s.pictures })); } return ok;
+}
+export function dropPicture(url: string) { URL.revokeObjectURL(url); put((s) => ({ pictures: s.pictures.filter((p) => p.url !== url) })); }
 
 let ctl: AbortController | null = null;
 export const stop = () => ctl?.abort();
@@ -46,7 +51,7 @@ async function run(kind: 'new' | 'change', words: string, label: string, answer:
   const app = useApp.getState(), body = app.body(), before = { recipe: app.recipe, origin: app.origin, draftId: app.draftId, past: app.past }, q = get();
   ctl = new AbortController(); const signal = ctl.signal;
   put({ busy: { kind, pieces: [], writing: false }, error: null, ...(kind === 'new' ? { done: null } : {}) });
-  const ask: Ask = { words, follow: q.follow, picture: pictures ? q.picture?.blob : undefined };
+  const ask: Ask = { words, follow: q.follow, pictures: pictures ? q.pictures.map((p) => p.blob) : [], only: kind === 'new' ? q.only : [] };
   let recipe: Recipe;
   if (kind === 'new') { if (app.past.length && app.draftId !== get().draft) app.keep(); recipe = empty(); app.open(recipe); put({ draft: useApp.getState().draftId }); }
   else { recipe = app.recipe; app.edit((r) => ({ ...r }), 'ai' + Date.now()); ask.design = toLines(recipe); if (pictures) ask.render = await turnaround(body, recipe); }
@@ -75,5 +80,5 @@ export function change(words: string, label = short(words)) { const { ai } = get
 export function paste(text: string) {
   void run('new', get().words, 'First version', async (_a, on, s) => { const l = text.split('\n'); let all = ''; for (const q of l) { if (s.aborted) throw new AiError('stopped'); all += q + '\n'; on(all); if (q.trim()) await new Promise((r) => setTimeout(r, 170)); } return false; }, false);
 }
-export const askText = () => { const { words, follow, picture } = get(); return asText({ words, follow, picture: picture?.blob }); };
+export const askText = () => { const { words, follow, pictures, only } = get(); return asText({ words, follow, pictures: pictures.map((p) => p.blob), only }); };
 export function pick(v: Version) { useApp.getState().edit(() => v.recipe, 'version' + v.id); put({ at: v.id }); }

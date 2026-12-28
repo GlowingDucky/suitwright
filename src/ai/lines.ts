@@ -30,6 +30,18 @@ function toMark(o: Obj, id: keyof typeof SHEET, old: Mark[]): Mark | null {
   return { k: oval ? 'oval' : 'box', ...base, x: 0.5 + num(o.x, 0) / W, y: num(o.y, H / 2) / H, w: w / W, h: h / W };
 }
 
+/** Spells out a repeated shape. */
+function rows(m: Obj): Obj[] {
+  const q = m?.row; if (!q || typeof q !== 'object') return [m];
+  const n = Math.max(1, Math.min(24, Math.round(num(q.n, 1)))), dx = num(q.dx, 0), dy = num(q.dy, 0), t = num(q.turn, 0), z = Math.max(0.5, Math.min(1.6, num(q.size, 1)));
+  return Array.from({ length: n }, (_, i) => {
+    const k = z ** i, o: Obj = { ...m, row: undefined };
+    if (Array.isArray(m.at)) { const p = m.at.filter((v: unknown) => Array.isArray(v)) as number[][], cx = p.reduce((a, v) => a + num(v[0], 0), 0) / (p.length || 1), cy = p.reduce((a, v) => a + num(v[1], 0), 0) / (p.length || 1), a = (t * i * Math.PI) / 180, c = Math.cos(a), s = Math.sin(a); o.at = p.map((v) => { const x = (num(v[0], 0) - cx) * k, y = (num(v[1], 0) - cy) * k; return [cx + dx * i + x * c - y * s, cy + dy * i + x * s + y * c]; }); }
+    else { o.x = num(m.x, 0) + dx * i; o.y = num(m.y, 0) + dy * i; o.w = num(m.w, 0) * k; if (m.h !== undefined) o.h = num(m.h, 0) * k; o.turn = num(m.turn, 0) + t * i; }
+    return o;
+  });
+}
+
 /** One line from the AI applied to a suit. Anything odd is ignored, and the result passes the same check as a stranger's share code. */
 export function applyLine(r: Recipe, line: string): Step | null {
   const s = line.trim().replace(/^```\w*|```$/g, '').replace(/,\s*$/, ''); if (!s.startsWith('{')) return null;
@@ -55,7 +67,7 @@ export function applyLine(r: Recipe, line: string): Step | null {
   (['w', 'd', 'l'] as const).forEach((k, i) => { const v = num(sz[i], 1); if (Math.abs(v - 1) > 0.004) c[k] = v; });
   if (num(o.room, 0)) c.room = num(o.room, 0);
   for (const [k, v] of [['top', o.top], ['low', o.bottom]] as const) if (Array.isArray(v) && v.length === 7) { const l = v.map((q: unknown) => Math.max(-H * 0.3, Math.min(H * 0.3, num(q, 0)))); if (l.some((q) => q)) c[k] = l; }
-  const marks = (Array.isArray(o.shapes) ? o.shapes : []).slice(0, 40).map((m: Obj) => toMark(m, id, was.marks ?? [])).filter((m: Mark | null): m is Mark => !!m); if (marks.length) c.marks = marks;
+  const marks = (Array.isArray(o.shapes) ? o.shapes : []).slice(0, 64).flatMap(rows).slice(0, 64).map((m: Obj) => toMark(m, id, was.marks ?? [])).filter((m: Mark | null): m is Mark => !!m); if (marks.length) c.marks = marks;
   if (id === 'helm' && key(o.eyes) === 'own') c.slit = false;
   const parts: Obj = { ...r.parts, [id]: c }; if (id === 'helm') parts.visor = { ...cfg(r, 'visor'), on: c.on };
   const ok = cleanRecipe({ ...r, parts }); return ok && { recipe: ok, piece: id };

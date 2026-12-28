@@ -13,27 +13,27 @@ function poseModel() {
 }
 poseModel();
 
-/** `npm run dev` answers AI requests itself when .env.local holds a key. The key stays in this process. */
-const localAi = (key: string, model?: string): Plugin => ({
+/** `npm run dev` answers AI requests itself when .env.local holds keys. The keys stay in this process. */
+const localAi = (keys: { claude?: string; model?: string; fal?: string }): Plugin => ({
   name: 'local-ai',
   configureServer(s) {
-    s.middlewares.use('/ai/design', async (q, r) => {
-      const { design } = (await s.ssrLoadModule('/supabase/functions/_shared/design.ts')) as typeof import('./supabase/functions/_shared/design');
+    s.middlewares.use('/ai/', async (q, r) => {
+      const { ai } = (await s.ssrLoadModule('/server/routes.ts')) as typeof import('./server/routes');
       const l: Buffer[] = []; for await (const c of q) l.push(c as Buffer);
       const stop = new AbortController(); r.on('close', () => stop.abort());
-      try { const a = await design(JSON.parse(Buffer.concat(l).toString() || '{}'), { key, model }, stop.signal); r.writeHead(a.status, Object.fromEntries(a.headers)); for await (const c of a.body as unknown as AsyncIterable<Uint8Array>) r.write(c); } catch { if (!r.headersSent) r.writeHead(502); }
+      try { const a = await ai(new Request(`http://x/ai${q.url}`, { method: q.method, signal: stop.signal, headers: { 'content-type': 'application/json' }, ...(q.method === 'POST' ? { body: Buffer.concat(l) } : {}) }), keys); r.writeHead(a.status, Object.fromEntries(a.headers)); if (a.body) for await (const c of a.body as unknown as AsyncIterable<Uint8Array>) r.write(c); } catch { if (!r.headersSent) r.writeHead(502); }
       r.end();
     });
   },
 });
 
 export default defineConfig(({ command, mode }) => {
-  const env = loadEnv(mode, process.cwd(), ''), key = command === 'serve' && mode !== 'test' ? env.ANTHROPIC_API_KEY : '';
+  const env = loadEnv(mode, process.cwd(), ''), on = command === 'serve' && mode !== 'test';
   return {
   base: './',
-  plugins: [...(key ? [localAi(key, env.SUITWRIGHT_MODEL)] : []), react(), ...(single ? [viteSingleFile(), { name: 'no-install-links', transformIndexHtml: (h: string) => h.replace(/\s*<link rel="(manifest|icon|apple-touch-icon)"[^>]*>/g, '') }] : [])],
+  plugins: [...(on ? [localAi({ claude: env.ANTHROPIC_API_KEY, model: env.SUITWRIGHT_MODEL, fal: env.FAL_KEY })] : []), react(), ...(single ? [viteSingleFile(), { name: 'no-install-links', transformIndexHtml: (h: string) => h.replace(/\s*<link rel="(manifest|icon|apple-touch-icon)"[^>]*>/g, '') }] : [])],
   worker: { format: 'es' },
   build: { target: 'es2022', chunkSizeWarningLimit: 1500, copyPublicDir: !single, assetsInlineLimit: single ? 100_000_000 : 4096 },
-  define: { __SINGLE__: JSON.stringify(single), __AI_URL__: JSON.stringify(key ? '/ai/design' : '') },
+  define: { __SINGLE__: JSON.stringify(single) },
   };
 });

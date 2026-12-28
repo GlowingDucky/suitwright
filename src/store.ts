@@ -40,7 +40,7 @@ function load(): Persisted {
   try {
     const j = JSON.parse(localStorage.getItem(KEY) ?? 'null');
     if (!j || !Array.isArray(j.bodies) || !j.bodies.length) return DEFAULTS;
-    return { ...DEFAULTS, ...j, recipe: cleanRecipe(j.recipe) ?? DEFAULTS.recipe, plan: { ...DEFAULTS.plan, ...j.plan }, rates: { ...DEFAULTS.rates, ...j.rates } };
+    return { ...DEFAULTS, ...j, recipe: cleanRecipe(j.recipe) ?? DEFAULTS.recipe, origin: j.origin, plan: { ...DEFAULTS.plan, ...j.plan }, rates: { ...DEFAULTS.rates, ...j.rates } };
   } catch { return DEFAULTS; }
 }
 let lastTag = '', lastAt = 0;

@@ -1,0 +1,11 @@
+# docker compose up -d, then open http://<this computer>:8080
+services:
+  suitwright:
+    build: .
+    ports: ["8080:8080"]
+    restart: unless-stopped
+    # Keys go in a file named .env next to this one. See .env.example.
+    # Reachable from outside your own network? Then set SUITWRIGHT_PASSWORD there, or strangers can spend your credits.
+    env_file:
+      - path: .env
+        required: false

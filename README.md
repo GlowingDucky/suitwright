@@ -13,6 +13,7 @@ Armour files on the internet are finished meshes, sized to whoever made them. Sc
 | **Discover** | Trending, most popular, new, "built like me", likes, saves, remixes, share links and share pictures |
 | **Body** | Two phone photos, a 3D scan (OBJ, STL, PLY, GLB) or a tape measure. Tape always wins. Each value shows where it came from |
 | **AI designer** | Describe an idea or show a picture. Claude writes a full suit, plate by plate, while you watch. Change it with words, go back to any version, edit every shape |
+| **Sculpt** | Mark pieces in photos from several sides, have Tripo H3.5 or Meshy 7.5 sculpt each one, and get it back hollow and carved to your body. Only the pieces you want |
 | **Create** | Bring model files and have them bent to your body, draw your own plates, or change a finished suit. All three mix in one suit |
 | **Shape** | 18 kinds of plate in 5 styles plus blank ones, mixed per piece, crests, volume, detail, wall thickness |
 | **Draw** | A flat pattern of each plate, true to size. Raise, sink or cut out shapes and logos, pull the outline, trace a picture |
@@ -37,6 +38,17 @@ It is told to design something new. A picture of a known character only gives mo
 
 **A character you know.** Suitwright does not ship suits of existing characters: those designs belong to their makers. Bring files you may use, or draw with an official cosplay guide next to your work. The Create page links to a few of those guides. A shared suit only holds the name and fingerprint of a file, how it sits, its colours and joints. Someone with the same file gets the same setup. The file itself stays on your device.
 
+**Sculpted from pictures.** Plates with shapes on them stay plates. For horns, scars, folds and battered metal you need a sculpture, so this route hands the shape to a 3D generator and does the rest itself:
+
+1. Add up to six pictures: front, back, sides, close-ups. "Find the pieces for me" puts a box around every hard piece and lists what has to be sewn. Drag the boxes, or draw them yourself.
+2. Per piece, an image model (Nano Banana Pro) draws it alone from four sides, on a plain ground. You check those before you pay for a sculpt, because whatever is wrong there ends up in 3D. Your own photos work too.
+3. Tripo H3.5 (default) or Meshy 7.5 sculpts it, up to two million triangles with colours.
+4. A generator delivers a solid lump in no particular size. Suitwright seats it on your body, takes out the body and the padding, hollows whatever is thicker than the wall, closes thin spots from the inside and keeps the outside untouched. Then you move it, resize it, choose the wall, cut eye openings, and it goes to cutting, joints and price like any other plate.
+
+No generator connected? The same screen saves the cropped pictures, you sculpt them on the generator's own site and bring the file back. "Try the example" shows step 4 with three sculpts of our own.
+
+Use pictures you made or may use. A design by someone else stays theirs, also as a sculpt. Sharing a suit never shares the file.
+
 ## Run it
 
 ```sh
@@ -55,6 +67,8 @@ npm run build:single   # everything in one HTML file
 | --- | --- |
 | On your own computer | Put a [Claude API key](https://platform.claude.com) in `.env.local` as `ANTHROPIC_API_KEY=…` and run `npm run dev`. The key stays in that process |
 | On a live site | Set up the community below, run `supabase/migrations/0002_ai.sql`, then `npx supabase functions deploy design` and `npx supabase secrets set ANTHROPIC_API_KEY=…`. Build with `VITE_AI=on`. People sign in first and get 15 designs a day, a number you change in that SQL file |
+| Sculpts from pictures | Add `FAL_KEY=…` from [fal.ai](https://fal.ai) to the same file. One account covers the views, Tripo and Meshy, and you pay per piece: about $0.30 for the views and $0.55 to $1.60 for the sculpt (December 2026) |
+| On a server of your own | Fill in `.env` and run `docker compose up -d`, or `npm run build && npm run serve`. Then your phone can use it too. Without `SUITWRIGHT_PASSWORD` the AI answers only your own network. Set one before you make it reachable from outside, since every sculpt costs you money |
 | Without a key | The AI page then offers to copy the question for any AI chat you already use, and builds the answer you paste back |
 
 `SUITWRIGHT_MODEL` picks another model, the default is `claude-sonnet-5-6`. The browser only sends words and pictures. The instructions live on the server in `supabase/functions/_shared/ask.ts`, so the function is of no use for anything but armour. Words and pictures are passed on and not stored.
@@ -77,6 +91,8 @@ src/engine/   no DOM, no React, runs in Node and in a worker
   scan.ts       landmarks from a scan or from two silhouettes
   estimate.ts   plastic, time, cost, shop quotes
   export.ts     STL, 3MF, the kit
+src/sculpt/   sculpting from pictures: boxes, jobs, carving, the example
+server/       a small server for your own computer: the site plus the AI routes
 src/ai/       the AI designer: reading its lines, asking, versions
 src/three/    the 3D view and pictures
 src/ui/       screens
@@ -101,6 +117,8 @@ Only recipes, names and the maker's height are stored. Proportions are added whe
 ## Good to know
 
 - **AI designs differ in quality.** The files are always closed and in range, but taste is another matter. Eyes and vents can end up in odd places, so look at the helmet before you print, and use the change box.
+- **The sculpt route was built without a real sculpt.** The connection to fal.ai follows its documentation and is tested against a stand-in. Carving is tested on sculpts we computed ourselves: helmets, shoulders, arms, chests, shins and knees with spikes, relief and holes in the mesh. Expect surprises with the first real ones, and look at the inside before you print.
+- Generators guess what no picture shows. Straps, chain mail, fur, leather and lights are better bought or sewn than sculpted.
 - **Not proven on a printer yet.** The files are checked for being closed, in one piece and within the bed, and the joints are there, but nobody has printed a suit. Print one forearm and one joint first.
 - Bringing files was tested on our own armour, turned and rescaled, not on files from many different modellers. A file with holes is flagged and has to be repaired first. Domes, such as shoulders and knees, are cut but get no joints. Very thick or very ornate insides fit less closely.
 - Cost and time come from volume and surface, not from a slicer. Expect up to a quarter of difference.

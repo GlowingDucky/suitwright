@@ -3,7 +3,7 @@ import { type Bone, type Rig, type Segment, type Side, rigFor } from './body';
 import { type Feature, type PatchSpec, type Solid, type Zone, buildPatch, loft, merge, mirror, patchSize, ZONES } from './patch';
 import { type Flat, flatten } from './flat';
 import { corners, distance, outline, reach } from './marks';
-import { type FitReport, fitFile, getRaw } from './import';
+import { type FitReport, fitFile, getRaw, viewOf } from './import';
 import { type PartId, type Recipe, type StyleId, cfg, isOn, PART_IDS } from './recipe';
 import { type V3, add, cross, dot, lerp, mul, norm, rad, smooth, sub } from './vec';
 
@@ -406,8 +406,8 @@ export interface Built { key: string; id: PartId; side: Side; bone: string; soli
 const reports = new WeakMap<Solid, FitReport>();
 export const reportOf = (s: Solid) => reports.get(s);
 /** A brought-along file bent to the body, or null when this device does not have it. */
-function fromFile(rig: Rig, r: Recipe, id: PartId, right: boolean): Solid | null {
-  const c = cfg(r, id), f = right ? c.fileR : c.file, raw = f && getRaw(f.id);
+function fromFile(rig: Rig, r: Recipe, id: PartId, right: boolean, spacing = 5): Solid | null {
+  const c = cfg(r, id), f = right ? c.fileR : c.file, all = f && getRaw(f.id), raw = all && (spacing > 6 ? viewOf(all) : all);
   if (!f || !raw) return null;
   const { solid, report } = fitFile(rig, r, id, f, raw, plainPlate(rig, r, id), { w: c.w ?? 1, d: c.d ?? 1, l: c.l ?? 1, room: c.room ?? 0 });
   reports.set(solid, report); return solid;
@@ -418,7 +418,7 @@ export function plainPlate(rig: Rig, r: Recipe, id: PartId): Solid {
   return id === 'crest' ? crest(ctxFor(rig, q, 'helm'), 18) : buildPatch(plateFor(rig, q, id), 18);
 }
 export function buildPart(rig: Rig, r: Recipe, id: PartId, spacing: number, right = false): Solid {
-  const own = fromFile(rig, r, id, right) ?? (right ? fromFile(rig, r, id, false) : null);
+  const own = fromFile(rig, r, id, right, spacing) ?? (right ? fromFile(rig, r, id, false, spacing) : null);
   if (own) return own;
   return id === 'crest' ? crest(ctxFor(rig, r, 'helm'), spacing) : buildPatch(specFor(rig, r, id), spacing);
 }
@@ -434,11 +434,11 @@ export function buildSuit(body: Body, r: Recipe, spacing = 8, only?: PartId[]): 
   const rig = rigFor(body), out: Built[] = [], bare = (p: PartId) => ({ ...cfg(r, p), tint: 0 }), all = [spacing, r.style, r.bulk, r.relief, r.point, r.wall, r.pad, r.crest];
   let keep = made.get(body); if (!keep) made.set(body, (keep = new Map()));
   for (const id of only ?? activeParts(r)) {
-    const d = PARTS[id], c = cfg(r, id), key = c.file ? '' : JSON.stringify([id, all, bare(id), d.group === 'Head' ? bare('helm') : 0]), old = key && keep.get(key);
+    const d = PARTS[id], c = cfg(r, id), key = c.file && !getRaw(c.file.id) ? '' : JSON.stringify([id, all, bare(id), d.group === 'Head' ? bare('helm') : 0, c.fileR ? !!getRaw(c.fileR.id) : 0]), old = key && keep.get(key);
     if (old) { keep.delete(key); keep.set(key, old); out.push(...old); continue; }
     const solid = buildPart(rig, r, id, spacing), other = d.lr && c.fileR ? buildPart(rig, r, id, spacing, true) : solid;
     const l: Built[] = !d.lr ? [{ key: id, id, side: 'C', bone: d.bone, solid }] : [{ key: id + 'L', id, side: 'L', bone: d.bone + 'L', solid }, { key: id + 'R', id, side: 'R', bone: d.bone + 'R', solid: mirror(other) }];
-    if (key) { keep.set(key, l); if (keep.size > 90) keep.delete(keep.keys().next().value!); }
+    if (key) { if (c.file) for (const k of [...keep.keys()]) if (k.startsWith(`["${id}",[${spacing},`)) keep.delete(k); keep.set(key, l); if (keep.size > 90) keep.delete(keep.keys().next().value!); }
     out.push(...l);
   }
   return out;

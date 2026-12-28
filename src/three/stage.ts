@@ -249,21 +249,24 @@ export class Stage {
     this.place();
   }
 
-  private mat(color: string, zone: number, finish: Finish) {
-    const k = `${color}|${zone === 3 ? 'g' : finish}`;
+  /** `own` shows the colours stored in the mesh, under the same wear and dirt as everything else. */
+  private mat(color: string, zone: number, finish: Finish, own = false) {
+    if (own) { color = '#ffffff'; zone = 0; }
+    const k = `${color}|${zone === 3 ? 'g' : finish}${own ? '|own' : ''}`;
     let m = this.mats.get(k);
-    if (!m) this.mats.set(k, (m = paint(color, zone, finish, this.look)));
+    if (!m) { this.mats.set(k, (m = paint(color, zone, finish, this.look))); if (own) { m.vertexColors = true; m.customProgramCacheKey = () => `own-${finish}`; } }
     return m;
   }
   private geo(d: DrawMesh) {
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.BufferAttribute(d.pos, 3)); g.setAttribute('normal', new THREE.BufferAttribute(d.nrm, 3)); g.setAttribute('edge', new THREE.BufferAttribute(d.edge, 1));
     d.groups.forEach((q, i) => g.addGroup(q.start, q.count, i));
+    if (d.rgb) { const c = new Float32Array(d.rgb.length), q = new THREE.Color(); for (let i = 0; i < c.length; i += 3) { q.setRGB(d.rgb[i] / 255, d.rgb[i + 1] / 255, d.rgb[i + 2] / 255, THREE.SRGBColorSpace); c[i] = q.r; c[i + 1] = q.g; c[i + 2] = q.b; } g.setAttribute('color', new THREE.BufferAttribute(c, 3)); g.userData.own = true; }
     g.userData.zones = d.groups.map((q) => q.zone); g.userData.from = d.from;
     return g;
   }
   private dress(m: THREE.Mesh, part: PartId, r: Recipe) {
-    m.material = (m.geometry.userData.zones as number[]).map((z) => this.mat(colorOf(r, part, ZONES[z]), z, r.finish));
+    m.material = (m.geometry.userData.zones as number[]).map((z) => this.mat(colorOf(r, part, ZONES[z]), z, r.finish, m.geometry.userData.own));
   }
 
   /** Rebuild the plates. Returns them so callers can reuse the solids. */
@@ -418,7 +421,7 @@ export class Stage {
   private ghosts = new Map<THREE.Material, THREE.MeshPhysicalMaterial>();
   private ghost(a: THREE.MeshPhysicalMaterial) {
     let g = this.ghosts.get(a);
-    if (!g) { g = new THREE.MeshPhysicalMaterial({ color: a.color.clone().lerp(new THREE.Color(MAT), 0.72), roughness: 0.8 }); this.ghosts.set(a, g); }
+    if (!g) { g = new THREE.MeshPhysicalMaterial(a.vertexColors ? { vertexColors: true, color: 0x5f8780, roughness: 0.8 } : { color: a.color.clone().lerp(new THREE.Color(MAT), 0.72), roughness: 0.8 }); this.ghosts.set(a, g); }
     return g;
   }
   pick(x: number, y: number): string | null {
@@ -449,8 +452,9 @@ export class Stage {
     const v = Math.tan((this.cam.fov * Math.PI) / 360), d = Math.max(s.y / 2 / v, Math.max(s.x, s.z) / 2 / v / this.cam.aspect) * (hit.length ? 1.45 : 1.1) + s.z / 2;
     const dir = this.cam.position.clone().sub(this.controls.target).normalize();
     if (dirDeg !== undefined) dir.set(Math.sin((dirDeg * Math.PI) / 180), 0.12, Math.cos((dirDeg * Math.PI) / 180)).normalize();
-    else if (hit[0]?.userData.out) { const o = (hit[0].userData.out as THREE.Vector3).clone().transformDirection(hit[0].parent!.matrixWorld); dir.set(o.x, Math.min(0.75, Math.max(0.12, o.y)), o.z).normalize(); }
+    else if (hit[0]?.userData.out) { const o = (hit[0].userData.out as THREE.Vector3).clone().transformDirection(hit[0].parent!.matrixWorld); dir.set(o.x, Math.min(hit[0].userData.part === 'helm' ? 0.2 : 0.75, Math.max(0.12, o.y)), o.z).normalize(); }
     else if (hit.length) { const o = c.clone().setY(0); if (o.length() > 0.05) dir.lerp(o.normalize().setY(0.18), 0.55).normalize(); }
+    else if (dir.y > 0.25) dir.setY(0.12).normalize(); // the whole body again, after a look from above
     const p1 = c.clone().addScaledVector(dir, d);
     if (animate && !matchMedia('(prefers-reduced-motion: reduce)').matches) this.zoomT = { p0: this.cam.position.clone(), p1, t0: this.controls.target.clone(), t1: c, at: performance.now() };
     else { this.cam.position.copy(p1); this.controls.target.copy(c); this.controls.update(); this.dirty = true; }

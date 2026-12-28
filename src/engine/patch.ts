@@ -29,7 +29,7 @@ export interface PatchSpec {
 }
 
 export interface InnerGrid { nS: number; nT: number; closed: boolean; pts: Float32Array; nrm: Float32Array; keep: Uint8Array }
-export interface Solid { pos: Float32Array; idx: Uint32Array; zone: Uint8Array; grid?: InnerGrid }
+export interface Solid { pos: Float32Array; idx: Uint32Array; zone: Uint8Array; grid?: InnerGrid; /** Own colour per point, for files that bring one. */ rgb?: Uint8Array }
 
 /** Arc length across and along a plate, measured on its mid lines. */
 export function patchSize(surf: PatchSpec['surf'], n = 24) {
@@ -353,7 +353,7 @@ export function mirror(s: Solid): Solid {
   const flip = (a: Float32Array) => { const o = a.slice(); for (let i = 0; i < o.length; i += 3) o[i] = -o[i]; return o; };
   const idx = s.idx.slice();
   for (let i = 0; i < idx.length; i += 3) { const t = idx[i + 1]; idx[i + 1] = idx[i + 2]; idx[i + 2] = t; }
-  return { pos: flip(s.pos), idx, zone: s.zone, grid: s.grid && { ...s.grid, pts: flip(s.grid.pts), nrm: flip(s.grid.nrm) } };
+  return { pos: flip(s.pos), idx, zone: s.zone, grid: s.grid && { ...s.grid, pts: flip(s.grid.pts), nrm: flip(s.grid.nrm) }, ...(s.rgb ? { rgb: s.rgb } : {}) };
 }
 
 export function volume(s: { pos: ArrayLike<number>; idx: ArrayLike<number> }) {
@@ -385,7 +385,7 @@ export function openEdges(s: { idx: ArrayLike<number> }) {
   return n;
 }
 
-export interface DrawMesh { pos: Float32Array; nrm: Float32Array; /** Above 0 on outside edges, where paint chips. Below 0 in corners, where dirt sits. */ edge: Float32Array; /** Source triangle of every drawn triangle. */ from: Uint32Array; groups: { start: number; count: number; zone: number }[] }
+export interface DrawMesh { pos: Float32Array; nrm: Float32Array; /** Above 0 on outside edges, where paint chips. Below 0 in corners, where dirt sits. */ edge: Float32Array; /** Source triangle of every drawn triangle. */ from: Uint32Array; rgb?: Uint8Array; groups: { start: number; count: number; zone: number }[] }
 
 /** Unindexed triangles sorted by colour zone, smooth across gentle bends and hard across creases. */
 export function toDraw(s: Solid, crease = 34): DrawMesh {
@@ -417,7 +417,7 @@ export function toDraw(s: Solid, crease = 34): DrawMesh {
     curve[v] = n ? c / n : 0;
   }
   const cos = Math.cos((crease * Math.PI) / 180), oe = new Float32Array(nt * 3), of = new Uint32Array(nt);
-  const op = new Float32Array(nt * 9), on = new Float32Array(nt * 9), groups: DrawMesh['groups'] = [];
+  const op = new Float32Array(nt * 9), on = new Float32Array(nt * 9), oc = s.rgb ? new Uint8Array(nt * 9) : undefined, groups: DrawMesh['groups'] = [];
   let w = 0;
   for (let z = 0; z < ZONES.length; z++) {
     const start = w / 3;
@@ -434,13 +434,13 @@ export function toDraw(s: Solid, crease = 34): DrawMesh {
         }
         const l = Math.hypot(x, y, q) || 1;
         op[w] = pos[v * 3]; op[w + 1] = pos[v * 3 + 1]; op[w + 2] = pos[v * 3 + 2];
-        on[w] = x / l; on[w + 1] = y / l; on[w + 2] = q / l; oe[w / 3] = curve[v];
+        on[w] = x / l; on[w + 1] = y / l; on[w + 2] = q / l; oe[w / 3] = curve[v]; if (oc) { oc[w] = s.rgb![v * 3]; oc[w + 1] = s.rgb![v * 3 + 1]; oc[w + 2] = s.rgb![v * 3 + 2]; }
         w += 3;
       }
     }
     if (w / 3 > start) groups.push({ start, count: w / 3 - start, zone: z });
   }
-  return { pos: op, nrm: on, edge: oe, from: of, groups };
+  return { pos: op, nrm: on, edge: oe, from: of, ...(oc ? { rgb: oc } : {}), groups };
 }
 
 export const facing = (n: V3, d: V3) => dot(n, d);

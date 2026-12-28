@@ -27,7 +27,7 @@ export function shopping(rig: Rig, r: Recipe, cut: CutPart[], joint: JointId): S
     { name: '25 mm side-release buckles', qty: String(Math.ceil(count(25) * 0.6)), why: 'One per strap that is not elastic.' },
     { name: '40 mm side-release buckles', qty: String(count(40)), why: 'Shoulders, ribs, back and belt.' },
     { name: `EVA foam sheet, ${Math.max(4, Math.round(r.pad * 0.6))} mm`, qty: `${(area * 0.45).toFixed(1)} m²`, why: 'Glued inside in pads, not full coverage, so air can move.' },
-    { name: 'Filler primer', qty: `${Math.max(1, Math.ceil(area * 2 / 1.5))} cans`, why: 'Two coats. Sand at 220 grit between them.' },
+    { name: 'Filler primer', qty: ((n) => `${n} ${n === 1 ? 'can' : 'cans'}`)(Math.max(1, Math.ceil(area * 2 / 1.5))), why: 'Two coats. Sand at 220 grit between them.' },
   ];
   if (joints) {
     if (joint === 'magnet') out.push({ name: 'Neodymium magnets 6 × 3 mm', qty: String(joints * 2), why: 'Two per joint, plus a few spare.' });
@@ -37,7 +37,7 @@ export function shopping(rig: Rig, r: Recipe, cut: CutPart[], joint: JointId): S
   }
   const own = rows.filter((x) => r.parts[x.id]?.file), n = own.reduce((a, x) => a + x.pieces * x.perPiece * 2, 0);
   if (n) out.push({ name: 'Printed strap loops', qty: String(n), why: 'Files you brought have no strap slots. Glue a loop inside at both ends of each strap. Included in your download.' });
-  return out;
+  return out.filter((x) => !/^0(\.0)?( |$)/.test(x.qty));
 }
 /** How many glue-in loops the brought-along pieces need, per webbing width. */
 export const loops = (rig: Rig, r: Recipe) => [25, 40].map((w) => straps(rig, r).filter((x) => x.width === w && r.parts[x.id]?.file).reduce((a, x) => a + x.pieces * x.perPiece * 2, 0));

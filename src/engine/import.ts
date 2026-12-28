@@ -9,32 +9,52 @@ import { clamp, lerp, smooth, type V3 } from './vec';
  * a file is bent instead: every point moves in or out along with the wall it belongs to. The correction is a
  * smooth field with a few degrees of freedom, which keeps the sculpted detail and the wall thickness intact.
  */
-export interface Raw { id: string; name: string; pos: Float32Array; idx: Uint32Array; /** Smooth area each triangle belongs to, biggest area = 0. */ area: Uint8Array; areas: number; open: number }
+export interface Raw { id: string; name: string; pos: Float32Array; idx: Uint32Array; /** Smooth area each triangle belongs to, biggest area = 0. */ area: Uint8Array; areas: number; open: number; /** Colour per point, when the file brought its own. */ rgb?: Uint8Array }
 const store = new Map<string, Raw>();
 export const addRaw = (r: Raw) => { store.set(r.id, r); };
 export const getRaw = (id: string) => store.get(id);
 export const refsOf = (r: Recipe): FileRef[] => Object.values(r.parts).flatMap((c) => [c?.file, c?.fileR]).filter((f): f is FileRef => !!f);
 export const missing = (r: Recipe) => refsOf(r).filter((f, i, l) => !store.has(f.id) && l.findIndex((g) => g.id === f.id) === i);
 
-const MAX = 1_200_000;
+const MAX = 2_600_000;
 /** Welds loose triangles, centres them and finds the smooth areas you can paint one by one. */
-export function prepare(id: string, name: string, tri: ArrayLike<number>, index: ArrayLike<number> | null): Raw {
+export function prepare(id: string, name: string, tri: ArrayLike<number>, index: ArrayLike<number> | null, rgb?: ArrayLike<number>): Raw {
   const n = index ? index.length : tri.length / 3;
   if (n / 3 > MAX) throw new Error(`${name} has ${(n / 3e6).toFixed(1)} million triangles. Reduce it below ${MAX / 1e6} million first.`);
   if (n < 12) throw new Error(`${name} holds no surface.`);
   const lo = [1e12, 1e12, 1e12], hi = [-1e12, -1e12, -1e12];
   for (let i = 0; i < n; i++) { const v = (index ? index[i] : i) * 3; for (let k = 0; k < 3; k++) { const x = tri[v + k]; if (!isFinite(x)) throw new Error(`${name} is damaged.`); if (x < lo[k]) lo[k] = x; if (x > hi[k]) hi[k] = x; } }
   const diag = Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]), c = lo.map((v, k) => (v + hi[k]) / 2), q = 4e5 / diag;
-  const seen = new Map<number, number[]>(), pos: number[] = [], idx: number[] = [];
+  const seen = new Map<number, number[]>(), pos: number[] = [], idx: number[] = [], col: number[] = [];
   const at = (v: number) => {
     const x = tri[v * 3] - c[0], y = tri[v * 3 + 1] - c[1], z = tri[v * 3 + 2] - c[2], a = Math.round(x * q), b = Math.round(y * q), d = Math.round(z * q), h = (a * 73856093) ^ (b * 19349663) ^ (d * 83492791);
     let l = seen.get(h); if (!l) seen.set(h, (l = []));
     for (const i of l) if (Math.round(pos[i * 3] * q) === a && Math.round(pos[i * 3 + 1] * q) === b && Math.round(pos[i * 3 + 2] * q) === d) return i;
-    const i = pos.length / 3; pos.push(x, y, z); l.push(i); return i;
+    const i = pos.length / 3; pos.push(x, y, z); if (rgb) col.push(rgb[v * 3], rgb[v * 3 + 1], rgb[v * 3 + 2]); l.push(i); return i;
   };
   for (let i = 0; i < n; i += 3) { const [a, b, d] = [0, 1, 2].map((k) => at(index ? index[i + k] : i + k)); if (a !== b && b !== d && a !== d) idx.push(a, b, d); }
   const P = new Float32Array(pos), I = new Uint32Array(idx), e = edges(P.length / 3, I);
-  return { id, name, pos: P, idx: I, ...areas(P, I, e), open: e.open };
+  return { id, name, pos: P, idx: I, ...areas(P, I, e), open: e.open, ...(rgb ? { rgb: new Uint8Array(col) } : {}) };
+}
+
+/** How many triangles a piece may have on screen. Printing always uses all of them. */
+let onScreen = 260_000; export const setDetail = (n: number) => { onScreen = n; };
+const views = new WeakMap<Raw, Raw>();
+/** A lighter copy for the screen: points that share a small cube become one. Areas and colours carry over. */
+export function viewOf(raw: Raw): Raw {
+  const nt = raw.idx.length / 3; if (nt <= onScreen * 1.25) return raw;
+  const had = views.get(raw); if (had) return had;
+  const p = raw.pos, n = p.length / 3; let lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9], A = 0; for (let i = 0; i < n * 3; i++) { const k = i % 3; if (p[i] < lo[k]) lo[k] = p[i]; if (p[i] > hi[k]) hi[k] = p[i]; }
+  for (let i = 0; i < raw.idx.length; i += 3) { const a = raw.idx[i] * 3, b = raw.idx[i + 1] * 3, c = raw.idx[i + 2] * 3, x = p[b] - p[a], y = p[b + 1] - p[a + 1], z = p[b + 2] - p[a + 2], u = p[c] - p[a], v = p[c + 1] - p[a + 1], w = p[c + 2] - p[a + 2]; A += Math.hypot(y * w - z * v, z * u - x * w, x * v - y * u) / 2; }
+  let h = Math.sqrt((A / onScreen) * 1.7), best: Raw = raw;
+  for (let go = 0; go < 4; go++) {
+    const d = hi.map((v, k) => Math.floor((v - lo[k]) / h) + 2), map = new Map<number, number>(), to = new Uint32Array(n), sum: number[] = [], cnt: number[] = [], col: number[] = [];
+    for (let i = 0; i < n; i++) { const k = Math.floor((p[i * 3] - lo[0]) / h) + d[0] * (Math.floor((p[i * 3 + 1] - lo[1]) / h) + d[1] * Math.floor((p[i * 3 + 2] - lo[2]) / h)); let q = map.get(k); if (q === undefined) { q = cnt.length; map.set(k, q); cnt.push(0); sum.push(0, 0, 0); if (raw.rgb) col.push(raw.rgb[i * 3], raw.rgb[i * 3 + 1], raw.rgb[i * 3 + 2]); } to[i] = q; cnt[q]++; for (let e = 0; e < 3; e++) sum[q * 3 + e] += p[i * 3 + e]; }
+    const idx: number[] = [], area: number[] = []; for (let i = 0; i < nt; i++) { const a = to[raw.idx[i * 3]], b = to[raw.idx[i * 3 + 1]], c = to[raw.idx[i * 3 + 2]]; if (a !== b && b !== c && a !== c) { idx.push(a, b, c); area.push(raw.area[i]); } }
+    best = { ...raw, pos: Float32Array.from(sum, (v, i) => v / cnt[(i / 3) | 0]), idx: Uint32Array.from(idx), area: Uint8Array.from(area), ...(raw.rgb ? { rgb: Uint8Array.from(col) } : {}) };
+    if (area.length <= onScreen * 1.25) break; h *= Math.sqrt(area.length / onScreen);
+  }
+  views.set(raw, best); return best;
 }
 
 /** Pairs up triangle edges by sorting, which stays fast on large files. */
@@ -97,6 +117,9 @@ export function autoPlace(raw: Raw, plate: Solid, right: boolean): Pick<FileRef,
   return { rot: best, unit, pos: [0, 0, 0], flip: right };
 }
 
+/** Tells bodies apart, so a piece carved for exactly this one is not bent again. */
+export const bodyKey = (rig: Rig) => { let h = 0x811c9dc5; for (const c of JSON.stringify([rig.body.m, rig.body.frame])) h = Math.imul(h ^ c.charCodeAt(0), 16777619); return (h >>> 0).toString(36); };
+
 export interface FitReport { /** Smallest gap between skin and file, mm. */ min: number; /** Usual gap. */ mid: number; size: V3; /** Wall thickness: thin places and typical. */ thin: number; wall: number }
 export interface Fitted { solid: Solid; report: FitReport }
 const NL = 40, NA = 72, TAU = Math.PI * 2;
@@ -134,12 +157,12 @@ const maker = (h: number) => { let r = makerRig.get(h); if (!r) makerRig.set(h, 
 
 /** Puts a file on a body. The result is in the frame of the bone that carries the piece, always as a left piece. */
 export function fitFile(rig: Rig, r: Recipe, id: PartId, f: FileRef, raw: Raw, plate: Solid, want: { w: number; d: number; l: number; room: number }): Fitted {
-  const n = raw.pos.length / 3, p = new Float32Array(raw.pos.length), R = TURNS[f.rot] ?? TURNS[0], u = f.unit * f.size, sx = f.flip ? -1 : 1, len = LONG[id] ? LONG[id]!(rig) / LONG[id]!(maker(f.madeFor)) : 1, seg = TUBE[id] ? rig.seg[TUBE[id]!] : null, k = seg ? 1 : lerp(1, len, f.follow);
+  const same = !!f.from?.body && f.from.body === bodyKey(rig), n = raw.pos.length / 3, p = new Float32Array(raw.pos.length), R = TURNS[f.rot] ?? TURNS[0], u = f.unit * f.size, sx = f.flip ? -1 : 1, len = LONG[id] ? LONG[id]!(rig) / LONG[id]!(maker(f.madeFor)) : 1, seg = TUBE[id] ? rig.seg[TUBE[id]!] : null, k = seg ? 1 : lerp(1, len, f.follow);
   for (let i = 0; i < n; i++) { const x = raw.pos[i * 3] * sx, y = raw.pos[i * 3 + 1], z = raw.pos[i * 3 + 2]; p[i * 3] = (R[0] * x + R[1] * y + R[2] * z) * u * k * want.w; p[i * 3 + 1] = (R[3] * x + R[4] * y + R[5] * z) * u * lerp(1, len, f.follow) * want.l; p[i * 3 + 2] = (R[6] * x + R[7] * y + R[8] * z) * u * k * want.d; }
   const b = boxOf(p), t = boxOf(plate.pos), mid = (q: Box, a: number) => (q.lo[a] + q.hi[a]) / 2;
   let ox = mid(t, 0) - mid(b, 0), oy = mid(t, 1) - mid(b, 1), oz = mid(t, 2) - mid(b, 2);
   const pad = r.pad * (id === 'helm' ? 1 : 0.85) + (id === 'helm' ? 4 : 0) + want.room;
-  if (id === 'helm') { // hang the inside of the crown a padding above the head
+  if (id === 'helm' && !f.from) { // hang the inside of the crown a padding above the head
     let roof = 1e9; const top = mid(b, 1); for (let i = 0; i < n; i++) if (Math.hypot(p[i * 3] - mid(b, 0), p[i * 3 + 2] - mid(b, 2)) < 38 && p[i * 3 + 1] > top && p[i * 3 + 1] < roof) roof = p[i * 3 + 1];
     if (roof < 1e8) oy = rig.headH + pad - roof;
   }
@@ -156,7 +179,7 @@ export function fitFile(rig: Rig, r: Recipe, id: PartId, f: FileRef, raw: Raw, p
       // Leans towards the tight spots: a flared cuff may stay wide, a wrist may not pinch.
       for (let it = 0; it < 14; it++) { const A = Array.from({ length: 8 }, (_, i) => Array.from({ length: 8 }, (_, j) => (i === j ? need.length * (i === 0 ? 1e-6 : 0.006) : 0))), B = new Array(8).fill(0); for (const q of need) { let e = -q.d; for (let i = 0; i < 8; i++) e += w[i] * q.a[i]; const g = e < 0 ? 5 : 1 / (1 + (e / 14) ** 2); for (let i = 0; i < 8; i++) { B[i] += g * q.a[i] * q.d; for (let j = 0; j < 8; j++) A[i][j] += g * q.a[i] * q.a[j]; } } w = solve(A, B); }
     }
-    const D = (y: number, th: number) => { const q = terms(th, clamp(V(y), -1, 1)); let s = 0; for (let i = 0; i < 8; i++) s += w[i] * q[i]; return clamp(s, -70, 90) * f.follow; };
+    const D = (y: number, th: number) => { const q = terms(th, clamp(V(y), -1, 1)); let s = 0; for (let i = 0; i < 8; i++) s += w[i] * q[i]; return same ? 0 : clamp(s, -70, 90) * f.follow; };
     for (let i = 0; i < n; i++) { const y = p[i * 3 + 1], [cx, cz] = C(y), dx = p[i * 3] - cx, dz = p[i * 3 + 2] - cz, q = Math.hypot(dx, dz); if (q < 1e-3) continue; const s = (q + D(y, Math.atan2(dx, dz)) * smooth(q / 55)) / q; p[i * 3] = cx + dx * s; p[i * 3 + 2] = cz + dz * s; }
     // The inside surface again, now on your body: used to report the fit and to seat joints and codes.
     const pts = new Float32Array(NL * NA * 3), ok = new Uint8Array(NL * NA), gaps: number[] = [], walls: number[] = [];
@@ -164,7 +187,8 @@ export function fitFile(rig: Rig, r: Recipe, id: PartId, f: FileRef, raw: Raw, p
     const jump = (i: number, j: number) => Math.hypot(pts[i * 3] - pts[j * 3], pts[i * 3 + 2] - pts[j * 3 + 2]) > 20, round = (l: number) => { for (let a = 0; a < NA; a++) if (!ok[l * NA + a]) return false; return true; };
     const closed = [0.3, 0.5, 0.7].every((q) => round(Math.floor(q * NL))), nS = closed ? NA : NA + 1, G = new Float32Array(nS * NL * 3), K = new Uint8Array(closed ? nS * (NL - 1) : (nS - 1) * (NL - 1)), nr = new Float32Array(G.length);
     // An open piece is unrolled from its gap, so the seam of the grid never crosses the plate.
-    let cut0 = 0; if (!closed) { let bestGap = -1; for (let a = 0; a < NA; a++) { let g = 0; while (g < NA) { let any = 0; for (let l = 0; l < NL; l++) any += ok[l * NA + ((a + g) % NA)]; if (any > NL * 0.15) break; g++; } if (g > bestGap) { bestGap = g; cut0 = (a + (g >> 1)) % NA; } } }
+    // A closed one starts at the back, so its middle is the front.
+    let cut0 = NA >> 1; if (!closed) { cut0 = 0; let bestGap = -1; for (let a = 0; a < NA; a++) { let g = 0; while (g < NA) { let any = 0; for (let l = 0; l < NL; l++) any += ok[l * NA + ((a + g) % NA)]; if (any > NL * 0.15) break; g++; } if (g > bestGap) { bestGap = g; cut0 = (a + (g >> 1)) % NA; } } if (bestGap < 2) cut0 = NA >> 1; }
     const src = (i: number, l: number) => l * NA + ((i + cut0) % NA);
     for (let l = 0; l < NL; l++) for (let i = 0; i < nS; i++) for (let e = 0; e < 3; e++) G[(l * nS + i) * 3 + e] = pts[src(i, l) * 3 + e];
     const cS = closed ? nS : nS - 1;
@@ -177,7 +201,7 @@ export function fitFile(rig: Rig, r: Recipe, id: PartId, f: FileRef, raw: Raw, p
   const z = boxOf(p), idx = raw.idx.slice(), zone = new Uint8Array(idx.length / 3); rep.size = sizeOf(z) as V3;
   if ((f.flip ? 1 : 0) % 2) for (let i = 0; i < idx.length; i += 3) { const q = idx[i + 1]; idx[i + 1] = idx[i + 2]; idx[i + 2] = q; }
   if (f.areas) for (let i = 0; i < zone.length; i++) zone[i] = f.areas[raw.area[i]] ?? 0;
-  return { solid: { pos: p, idx, zone, grid }, report: rep };
+  return { solid: { pos: p, idx, zone, grid, ...(raw.rgb && f.own ? { rgb: raw.rgb } : {}) }, report: rep };
 }
 
 const WORDS: [RegExp, PartId][] = [[/visor|lens/, 'visor'], [/helm|helmet|mask|casque/, 'helm'], [/crest|horn|plume|antenna/, 'crest'], [/gorget|collar|neck/, 'gorget'], [/back|spine|dos/, 'back'], [/chest|breast|torso|cuirass|plastron|front/, 'chest'], [/abd|\bab\b|abs|stomach|belly|cod/, 'abdomen'], [/belt|waist|buckle/, 'belt'], [/pauldron|shoulder|epaul/, 'pauldron'], [/bicep|upper.?arm|rerebrace/, 'upperarm'], [/elbow|couter/, 'elbow'], [/hand|glove|knuckle|finger/, 'hand'], [/forearm|gauntlet|vambrace|bracer|lower.?arm|wrist/, 'forearm'], [/tasset|hip|skirt|fauld/, 'tasset'], [/knee|poleyn/, 'knee'], [/thigh|cuisse|upper.?leg|quad/, 'thigh'], [/shin|greave|calf|lower.?leg/, 'shin'], [/boot|shoe|foot|sabaton|toe/, 'boot']];
