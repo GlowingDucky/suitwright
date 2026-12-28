@@ -12,7 +12,8 @@ import { MATERIALS, PRINTERS } from '../src/engine/printers';
 import { cleanRecipe, CRESTS, type CrestId, decodeRecipe, DEFAULT_RECIPE, encodeRecipe, STYLES, type StyleId } from '../src/engine/recipe';
 import { compareFit } from '../src/engine/refit';
 import { fitPhotos, fitScan } from '../src/engine/scan';
-import { kernel, type MF } from '../src/engine/solid';
+import { kernel } from '../src/engine/kernel';
+import type { MF } from '../src/engine/solid';
 import { SAMPLES } from '../src/data/community';
 
 const body = (height = 1780, weight = 75, frame: Frame = 'even') => makeBody({ id: 'b', name: 'b', height, weight, frame });

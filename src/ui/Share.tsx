@@ -9,7 +9,7 @@ import { Busy, Check, copy, Dialog, Icon, saveFile } from './bits';
 import { go } from './route';
 
 export function ShareDialog({ recipe, body, by, close, own }: { recipe: Recipe; body: Body; by: string; close: () => void; own?: boolean }) {
-  const app = useApp(), [img, setImg] = useState(''), code = encodeRecipe(recipe), base = location.protocol.startsWith('http') ? location.href.split('#')[0] : '', link = `${base}#r-${code}`;
+  const app = useApp(), [img, setImg] = useState(''), code = encodeRecipe(recipe), base = location.protocol.startsWith('http') ? location.href.split('#')[0] : '', link = __SINGLE__ ? `r-${code}` : `${base}#r-${code}`; // a preview has no address of its own, so it shares the code
   const [name, setName] = useState(recipe.name), [maker, setMaker] = useState(app.maker), [story, setStory] = useState(''), [tags, setTags] = useState(''), [mine, setMine] = useState(true), [err, setErr] = useState(''), [busy, setBusy] = useState(false);
   useEffect(() => { const t = setTimeout(() => void shareCard(body, recipe, by || app.maker, tall(body.m.height, app.units)).then(setImg, () => setImg('x')), 60); return () => clearTimeout(t); }, []);
   const send = async () => {
@@ -27,9 +27,9 @@ export function ShareDialog({ recipe, body, by, close, own }: { recipe: Recipe; 
         <div>
           <h3>Send a link</h3>
           <p className="note">The whole suit is in the link, {code.length} characters. Whoever opens it gets it rebuilt on their own body. Your measurements are not in it.</p>
-          <div className="row"><button className="btn main" onClick={async () => app.say((await copy(link)) ? 'Link copied' : 'Copying was blocked. Select the code below instead.')}><Icon n="copy" />Copy link</button>
+          <div className="row"><button className="btn main" onClick={async () => app.say((await copy(link)) ? (__SINGLE__ ? 'Code copied. Paste it under the gear icon.' : 'Link copied') : 'Copying was blocked. Select the code below instead.')}><Icon n="copy" />{__SINGLE__ ? 'Copy code' : 'Copy link'}</button>
             {native && <button className="btn" onClick={() => void navigator.share({ title: recipe.name, url: link }).catch(() => undefined)}><Icon n="share" />Send</button>}
-            {img.startsWith('data:') && <button className="btn" onClick={() => saveFile(`${recipe.name}.png`, img, 'image/png')}><Icon n="down" />Picture</button>}</div>
+            {img.startsWith('data:') && <button className="btn" onClick={() => void saveFile(`${recipe.name}.png`, img, 'image/png')}><Icon n="down" />Picture</button>}</div>
           <label className="field">Share code<input id="share-code" readOnly value={`r-${code}`} onFocus={(e) => e.target.select()} /></label>
           {own && <><h3>Put it in the community</h3>
             <div className="two"><label className="field">Suit name<input id="s-name" value={name} maxLength={60} onChange={(e) => setName(e.target.value)} /></label><label className="field">Your maker name<input id="s-maker" value={maker} maxLength={40} onChange={(e) => setMaker(e.target.value)} /></label></div>

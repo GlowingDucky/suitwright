@@ -3,26 +3,29 @@ import type { PartId, Recipe } from './recipe';
 import { type CutOpts, type CutPart, cutPart, keySolid, pinSolid } from './cut';
 import { fixMotion, type MoveId, type MoveResult, testMotion } from './motion';
 import { buildSuit } from './parts';
-import { kernel } from './solid';
+import { kernel } from './kernel';
 import type { Solid } from './patch';
-import wasmUrl from 'manifold-3d/manifold.wasm?url';
 
 export type Req =
+  | { t: 'init'; wasm: string }
   | { t: 'cut'; body: Body; recipe: Recipe; parts: { id: PartId; opts: CutOpts }[] }
   | { t: 'motion'; body: Body; recipe: Recipe }
   | { t: 'fix'; body: Body; recipe: Recipe; move: MoveId }
   | { t: 'joint'; kind: 'key' | 'pin'; tol: number };
 export type Res = { n: number } & ({ part: CutPart; id: PartId } | { motion: MoveResult[]; recipe?: Recipe; solved?: boolean } | { solid: Solid } | { done: true } | { error: string });
 
+// The worker is inlined as a blob, so it cannot resolve files next to the page. The page tells it where the wasm is.
+let wasmUrl = '';
 const bytes = async () => {
   if (wasmUrl.startsWith('data:')) { const b = atob(wasmUrl.slice(wasmUrl.indexOf(',') + 1)); return Uint8Array.from(b, (c) => c.charCodeAt(0)); }
-  const r = await fetch(new URL(wasmUrl, self.location.href));
+  const r = await fetch(wasmUrl);
   if (!r.ok) throw new Error('The geometry engine did not load. Check your connection and reload.');
   return r.arrayBuffer();
 };
 let newest = 0;
 self.onmessage = async (e: MessageEvent<{ n: number; q: Req }>) => {
   const { n, q } = e.data, post = (r: object) => (self as unknown as Worker).postMessage({ n, ...r });
+  if (q.t === 'init') { wasmUrl = q.wasm; return; }
   try {
     const mf = await kernel(bytes);
     if (q.t === 'cut') {

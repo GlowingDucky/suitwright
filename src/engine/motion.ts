@@ -11,10 +11,10 @@ interface Move { id: MoveId; label: string; act: string; short: string; from: nu
 const L = (x: Partial<Limb>): Pose => { const p = restPose(); return { ...p, L: { ...p.L, ...x } }; };
 export const MOVES: Move[] = [
   { id: 'elbow', label: 'Bend your elbow', act: 'Drink, eat, touch your face', short: 'You cannot reach your face.', from: 10, to: 145, need: 110, a: ['forearm'], b: ['upperarm'], pose: (d) => L({ elbow: d }), fix: { forearm: { l: 0.86 }, upperarm: { l: 0.9 } }, tip: 'Shorten the forearm and upper arm' },
-  { id: 'raise', label: 'Raise your arm', act: 'Wave, hug, take a photo', short: 'You cannot lift your arm to shoulder height.', from: 17, to: 150, need: 90, a: ['pauldron', 'upperarm'], b: ['helm', 'chest', 'back', 'gorget'], pose: (d) => L({ raise: d }), fix: { pauldron: { room: 4 }, helm: { l: 0.95 }, gorget: { l: 0.88 } }, tip: 'Lift the shoulder and shorten the collar' },
+  { id: 'raise', label: 'Raise your arm', act: 'Wave, hug, take a photo', short: 'You cannot lift your arm to shoulder height.', from: 17, to: 150, need: 90, a: ['pauldron', 'upperarm'], b: ['helm', 'chest', 'back', 'gorget'], pose: (d) => L({ raise: d }), fix: { pauldron: { l: 0.86 }, gorget: { l: 0.8 } }, tip: 'Shorten the shoulder and collar' },
   { id: 'yaw', label: 'Turn your head', act: 'Cross a road, look for friends', short: 'You have to turn your whole body to look sideways.', from: 0, to: 80, need: 45, a: ['helm'], b: ['gorget', 'chest', 'back', 'pauldron'], both: true, pose: (d) => ({ ...restPose(), yaw: d }), fix: { helm: { l: 0.94 }, gorget: { l: 0.85 } }, tip: 'Shorten the helmet and collar' },
   { id: 'nod', label: 'Look down', act: 'Stairs, phone, badge', short: 'You cannot see stairs.', from: 0, to: 50, need: 20, a: ['helm'], b: ['gorget', 'chest', 'pauldron'], both: true, pose: (d) => ({ ...restPose(), nod: d }), fix: { helm: { l: 0.92 }, gorget: { l: 0.82 } }, tip: 'Shorten the helmet and collar' },
-  { id: 'hip', label: 'Lift your leg', act: 'Sit, climb stairs', short: 'You cannot sit down.', from: 0, to: 115, need: 85, a: ['tasset', 'thigh'], b: ['belt', 'abdomen'], pose: (d) => L({ hipFlex: d, knee: d }), fix: { tasset: { l: 0.88 }, thigh: { l: 0.9 }, belt: { l: 0.85 } }, tip: 'Shorten the hip plate, thigh and belt' },
+  { id: 'hip', label: 'Lift your leg', act: 'Sit, climb stairs', short: 'You cannot sit down.', from: 0, to: 115, need: 85, a: ['tasset', 'thigh'], b: ['belt', 'abdomen'], pose: (d) => L({ hipFlex: d, knee: d }), fix: { tasset: { l: 0.88 }, thigh: { l: 0.84 }, belt: { l: 0.82 } }, tip: 'Shorten the hip plate, thigh and belt' },
   { id: 'knee', label: 'Bend your knee', act: 'Sit, kneel for a photo', short: 'You cannot kneel or sit normally.', from: 2, to: 135, need: 90, a: ['shin'], b: ['thigh'], pose: (d) => L({ knee: d }), fix: { shin: { l: 0.93 }, thigh: { l: 0.9 } }, tip: 'Shorten the thigh and shin' },
 ];
 export interface MoveResult { id: MoveId; reach: number; need: number; max: number; ok: boolean; hits: [PartId, PartId] | null; rest: number }
@@ -57,7 +57,7 @@ export function testMotion(mf: MF, body: Body, r: Recipe): MoveResult[] {
 export function fixMotion(mf: MF, body: Body, r: Recipe, id: MoveId): { recipe: Recipe; result: MoveResult[]; solved: boolean } {
   const mv = MOVES.find((m) => m.id === id)!;
   let recipe = r, result = testMotion(mf, body, r);
-  for (const k of [0.4, 0.7, 1, 1.4]) {
+  for (const k of [0.4, 0.8, 1.2, 1.7]) {
     const parts = { ...r.parts };
     for (const p in mv.fix) { const f = mv.fix[p as PartId]!, c = r.parts[p as PartId] ?? { on: true }; parts[p as PartId] = { ...c, ...(f.l ? { l: Math.max(0.7, +((c.l ?? 1) * (1 - (1 - f.l) * k)).toFixed(3)) } : {}), ...(f.room ? { room: +((c.room ?? 0) + f.room * k).toFixed(1) } : {}) }; }
     recipe = { ...r, parts }; result = testMotion(mf, body, recipe);

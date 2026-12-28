@@ -227,15 +227,13 @@ export function fitPhotos(b: Body, front: Mask, side: Mask): { body: Body; fit: 
 /** Person = whatever does not look like the left and right edges of the picture. Used when the pose model is not available. */
 export function maskFromPixels(px: Uint8ClampedArray, w: number, h: number): Mask {
   const D = new Float32Array(w * h);
-  {
-    // Background palette from the left and right margins, per horizontal band, because floors and walls differ.
-    const bands = 12, m = Math.max(3, Math.round(w * 0.07));
-    for (let b = 0; b < bands; b++) {
-      const y0 = Math.floor((b * h) / bands), y1 = Math.floor(((b + 1) * h) / bands), pal: number[][] = [];
-      for (let y = y0; y < y1; y += 2) for (let x = 0; x < w; x++) { if (x === m) x = w - m; const i = (y * w + x) * 4, c = [px[i], px[i + 1], px[i + 2]]; const q = pal.find((p) => Math.hypot(p[0] - c[0], p[1] - c[1], p[2] - c[2]) < 22); if (q) q[3]++; else if (pal.length < 40) pal.push([...c, 1]); }
-      const keep = pal.sort((p, q) => q[3] - p[3]).slice(0, 14);
-      for (let y = y0; y < y1; y++) for (let x = 0; x < w; x++) { const i = (y * w + x) * 4; let d = 1e9; for (const p of keep) d = Math.min(d, Math.hypot(px[i] - p[0], px[i + 1] - p[1], px[i + 2] - p[2])); D[y * w + x] = d; }
-    }
+  // Background palette from the left and right margins, per horizontal band, because floors and walls differ.
+  const bands = 12, m = Math.max(3, Math.round(w * 0.03)); // narrow, so outstretched hands do not count as background
+  for (let b = 0; b < bands; b++) {
+    const y0 = Math.floor((b * h) / bands), y1 = Math.floor(((b + 1) * h) / bands), pal: number[][] = [];
+    for (let y = y0; y < y1; y += 2) for (let x = 0; x < w; x++) { if (x === m) x = w - m; const i = (y * w + x) * 4, c = [px[i], px[i + 1], px[i + 2]]; const q = pal.find((p) => Math.hypot(p[0] - c[0], p[1] - c[1], p[2] - c[2]) < 22); if (q) q[3]++; else if (pal.length < 40) pal.push([...c, 1]); }
+    const keep = pal.sort((p, q) => q[3] - p[3]).slice(0, 14);
+    for (let y = y0; y < y1; y++) for (let x = 0; x < w; x++) { const i = (y * w + x) * 4; let d = 1e9; for (const p of keep) d = Math.min(d, Math.hypot(px[i] - p[0], px[i + 1] - p[1], px[i + 2] - p[2])); D[y * w + x] = d; }
   }
   const hist = new Array(128).fill(0);
   for (const d of D) hist[Math.min(127, d | 0)]++;

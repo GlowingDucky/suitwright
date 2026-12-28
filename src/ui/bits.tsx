@@ -46,7 +46,14 @@ export function Dialog({ title, onClose, children, wide }: { title: string; onCl
 }
 export const Busy = ({ children }: { children: ReactNode }) => <p className="busy" role="status"><i />{children}</p>;
 export async function copy(t: string) { try { await navigator.clipboard.writeText(t); return true; } catch { return false; } }
-export function saveFile(name: string, data: Uint8Array | string, type: string) {
-  const url = typeof data === 'string' && data.startsWith('data:') ? data : URL.createObjectURL(new Blob([data as BlobPart], { type })), a = document.createElement('a');
+/** Hands a file to the visitor. Returns false when they or the page's host said no. */
+export async function saveFile(name: string, data: Uint8Array | string, type: string): Promise<boolean> {
+  const blob = typeof data === 'string' && data.startsWith('data:') ? await (async () => { const b = atob(data.slice(data.indexOf(',') + 1)); return new Blob([Uint8Array.from(b, (c) => c.charCodeAt(0))], { type }); })() : new Blob([data as BlobPart], { type });
+  const host = (window as any).claude;
+  if (host?.use) { // running as a published preview, where the host does the saving
+    try { const d = await host.use('downloads'); if (!d) return false; await d.save({ filename: name, data: blob }); return true; } catch { return false; }
+  }
+  const url = URL.createObjectURL(blob), a = document.createElement('a');
   a.href = url; a.download = name; document.body.append(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(url), 30000);
+  return true;
 }

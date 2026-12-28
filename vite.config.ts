@@ -15,7 +15,7 @@ poseModel();
 
 export default defineConfig({
   base: './',
-  plugins: [react(), ...(single ? [viteSingleFile()] : [])],
+  plugins: [react(), ...(single ? [viteSingleFile(), { name: 'no-install-links', transformIndexHtml: (h: string) => h.replace(/\s*<link rel="(manifest|icon|apple-touch-icon)"[^>]*>/g, '') }] : [])],
   worker: { format: 'es' },
   build: { target: 'es2022', chunkSizeWarningLimit: 1500, copyPublicDir: !single, assetsInlineLimit: single ? 100_000_000 : 4096 },
   define: { __SINGLE__: JSON.stringify(single) },

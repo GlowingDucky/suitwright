@@ -3,20 +3,6 @@ import type { Solid } from './patch';
 import type { M4, V3 } from './vec';
 
 export type MF = ManifoldToplevel;
-let ready: Promise<MF> | null = null;
-
-/** Loads the solid-geometry kernel once. `bytes` lets the single-file build and Node hand over the wasm. */
-export function kernel(bytes?: () => Promise<ArrayBuffer | Uint8Array>): Promise<MF> {
-  ready ??= (async () => {
-    const init = (await import('manifold-3d')).default as (o?: object) => Promise<MF>;
-    const wasmBinary = bytes ? await bytes() : undefined;
-    const m = await init(wasmBinary ? { wasmBinary, instantiateWasm: (im: WebAssembly.Imports, ok: (i: WebAssembly.Instance, m: WebAssembly.Module) => void) => { WebAssembly.instantiate(wasmBinary as BufferSource, im).then((r) => { const q = r as unknown as WebAssembly.WebAssemblyInstantiatedSource; ok(q.instance, q.module); }); return {}; } } : undefined);
-    m.setup();
-    return m;
-  })();
-  return ready;
-}
-
 /** Colour zones survive cutting because each zone is its own mesh run. Returns the run ids. */
 export function toManifold(mf: MF, s: Solid): { m: Manifold; ids: number[] } {
   const first = mf.Manifold.reserveIDs(4), ids = [0, 1, 2, 3].map((z) => first + z);

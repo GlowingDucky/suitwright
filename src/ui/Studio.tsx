@@ -143,7 +143,7 @@ export function PrinterPicker() {
 function CutStage({ pose, explode, one, setOne, children }: { pose: PoseId; explode: number; one: string | null; setOne: (k: string | null) => void; children: React.ReactNode }) {
   const { recipe } = useApp(), body = useApp((s) => s.body()), { pieces, busy, left, total } = useCutting();
   const bone = (p: { part: PartId; side: string }) => PARTS[p.part].bone + (PARTS[p.part].lr ? p.side : ''), meshes = useMemo(() => (pieces.length && !busy ? pieces.map((p) => pieceMesh(p, bone(p))) : null), [pieces, busy]);
-  const tags = useMemo<Tag[]>(() => (meshes ? pieces.filter((p) => one === p.code || (!one && p.side !== 'R')).map((p) => ({ id: p.code, text: p.code, bone: bone(p), at: p.center, tone: p.fits ? undefined : 'pin' })) : []), [meshes, one]);
+  const tags = useMemo<Tag[]>(() => (meshes ? pieces.filter((p) => one === p.code || (!one && p.side !== 'R' && !(innerWidth < 860 && ['back', 'visor', 'gorget', 'elbow', 'hand', 'boot'].includes(p.part)))).map((p) => ({ id: p.code, text: p.code, bone: bone(p), at: p.center, tone: p.fits ? undefined : 'pin' })) : []), [meshes, one]);
   return <StageView body={body} recipe={recipe} pose={pose} explode={explode} pieces={meshes} tags={tags} selected={one} focus={one} onPick={(k) => setOne(k === one ? null : k)} label="The suit cut into printable pieces">{busy && <div className="how-to"><Busy>Cutting plate {total - left + 1} of {total}</Busy></div>}{children}</StageView>;
 }
 

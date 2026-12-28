@@ -43,8 +43,8 @@ export function Print() {
       setZip('Packing the files'); await new Promise((r) => setTimeout(r, 30));
       const colors = [recipe.colors.primary, recipe.colors.secondary, recipe.colors.trim, recipe.colors.glow];
       const zip = kitZip({ title: recipe.name, cut: sel, colors, extras, guide: guideHtml({ recipe, body, cut: sel, plan, est, image, material: mat.name }), csv: csv(sel, est, (p) => shopOf(p as PartId)?.name ?? 'Me'), folder: (p) => `STL/${PARTS[p.part].group}/${PARTS[p.part].label}${p.side === 'C' ? '' : ` ${sideName(p.side)}`}` });
-      saveFile(`${recipe.name.replace(/[^\p{L}\p{N} ._-]/gu, '').trim() || 'Suit'}${only ? ' print order' : ' kit'}.zip`, zip, 'application/zip');
-      app.say(__SINGLE__ ? 'Built the kit. If nothing was saved, this preview blocks downloads.' : 'Kit downloaded');
+      const ok = await saveFile(`${recipe.name.replace(/[^\p{L}\p{N} ._-]/gu, '').trim() || 'Suit'}${only ? ' print order' : ' kit'}.zip`, zip, 'application/zip');
+      app.say(ok ? 'Kit downloaded' : 'The kit was not saved');
     } catch (e) { app.say(`The kit could not be made: ${(e as Error).message}`); }
     setZip('');
   };
@@ -58,7 +58,7 @@ export function Print() {
       <div className="print-grid">
         <div>
           <h2>Who prints what</h2>
-          <div className="row"><button className="btn small" onClick={() => assign(ids, '')}>All at home</button><button className="btn small" disabled={!target || busy} onClick={() => assign(ids.filter((p) => count(p) > 1), target)}>Send out what needs seams</button><button className="btn small" disabled={!target} onClick={() => assign(ids, target)}>Send everything out</button></div>
+          <div className="row"><button className="btn small" onClick={() => assign(ids, '')}>All at home</button><button className="btn small" disabled={!target || busy} onClick={() => assign(ids.filter((p) => p !== 'crest' && count(p) > 1), target)}>Send out what needs seams</button><button className="btn small" disabled={!target} onClick={() => assign(ids, target)}>Send everything out</button></div>
           <ul className="plist">{ids.map((id) => { const l = cutsOf(id).flatMap((c) => c.pieces), e = sum(l.map((p) => est.get(p.code)!)), s = shopOf(id), ready = l.filter((p) => (plan.done[p.code] ?? 0) >= 1).length; return (
             <li key={id} className={openPart === id ? 'open' : ''}>
               <button className="pname" aria-expanded={openPart === id} onClick={() => setOpen(openPart === id ? null : id)}><b>{PARTS[id].label}{PARTS[id].lr ? ', pair' : ''}</b><span>{l.length ? `${l.length} ${l.length === 1 ? 'piece' : 'pieces'}, ${kg(e.grams)}, ${hrs(e.hours)}${ready ? `, ${ready} printed` : ''}` : 'cutting'}</span></button>
@@ -86,7 +86,7 @@ export function Print() {
           <Rule label="Infill" min={5} max={40} major={5} value={Math.round(plan.set.infill * 100)} show={`${Math.round(plan.set.infill * 100)}%`} onChange={(v) => setPlan({ set: { ...plan.set, infill: v / 100 } })} /><Rule label="Walls" min={2} max={6} major={1} value={plan.set.walls} show={String(plan.set.walls)} onChange={(walls) => setPlan({ set: { ...plan.set, walls } })} />
           <Seg label="Layer height" value={String(plan.set.layer)} options={[['0.2', '0.2 mm, less sanding'], ['0.28', '0.28 mm, faster']]} onChange={(v) => setPlan({ set: { ...plan.set, layer: +v as 0.2 | 0.28 } })} />
           <h2>Printers</h2><PrinterPicker />
-          <p className="note">Estimates come from the real volume and surface of every piece, support included. Expect your slicer to differ by up to a quarter. Filament at {M(mat.perKg)} per kg, power at {M(rates.kwh)} per kWh. <a href="#settings">Change prices</a></p>
+          <p className="note">Estimates come from the real volume and surface of every piece, support included. Expect your slicer to differ by up to a quarter. Filament at {M(mat.perKg)} per kg, power at {M(rates.kwh)} per kWh. <a href="#workshop">Change prices</a></p>
         </aside>
       </div>
     </section>

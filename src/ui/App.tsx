@@ -21,11 +21,11 @@ export function App() {
     <>
       <header className="top"><a className="brand" href="#discover"><svg viewBox="0 0 32 32" width="30" height="30" aria-hidden="true"><path d="M5 6l7-2 4 3 4-3 7 2-1.500 9c0 6-4.500 10-9.500 13C11 25 6.500 21 6.500 15z" fill="var(--tape)" /><path d="M16 7v21M6.500 15h19" stroke="var(--mat-2)" strokeWidth="1.600" strokeDasharray="2.500 2" /></svg>Suitwright</a>
         <nav aria-label="Main">{NAV.map(([id, label, icon]) => <a key={id} href={`#${id}`} aria-current={page === id || (id === 'discover' && page === 'suit') ? 'page' : undefined}><Icon n={icon} /><span>{label}</span></a>)}</nav>
-        <a className="me" href="#body" aria-label={`Fitted to ${body.name}, ${tall(body.m.height, units)}`}><Icon n="tape" />{tall(body.m.height, units)}</a><a className="me" href="#settings" aria-label="My suits and settings"><Icon n="gear" /></a></header>
+        <a className="me" href="#body" aria-label={`Fitted to ${body.name}, ${tall(body.m.height, units)}`}><Icon n="tape" />{tall(body.m.height, units)}</a><a className="me" href="#workshop" aria-label="My suits and settings"><Icon n="gear" /></a></header>
       <main key={page === 'suit' ? route : page}>
-        {page === 'body' ? <BodyPage /> : page === 'studio' ? <Studio tab={(['shape', 'fit', 'colour', 'straps', 'cut', 'move'].includes(arg) ? arg : 'shape') as TabId} /> : page === 'print' ? <Print /> : page === 'shops' ? <Shops /> : page === 'settings' ? <Settings /> : page === 'suit' ? <SuitPage id={arg} /> : <Discover />}
+        {page === 'body' ? <BodyPage /> : page === 'studio' ? <Studio tab={(['shape', 'fit', 'colour', 'straps', 'cut', 'move'].includes(arg) ? arg : 'shape') as TabId} /> : page === 'print' ? <Print /> : page === 'shops' ? <Shops /> : page === 'workshop' ? <Settings /> : page === 'suit' ? <SuitPage id={arg} /> : <Discover />}
       </main>
-      {['discover', 'print', 'shops', 'settings'].includes(page) && <footer className="foot"><div className="wrap"><p><b>Suitwright</b> makes costumes, not protection. Printed armour does not stop anything harder than a hug.</p><p>Make your own characters. If you build someone else's design, ask them and give credit.</p></div></footer>}
+      {['discover', 'print', 'shops', 'workshop'].includes(page) && <footer className="foot"><div className="wrap"><p><b>Suitwright</b> makes costumes, not protection. Printed armour does not stop anything harder than a hug.</p><p>Make your own characters. If you build someone else's design, ask them and give credit.</p></div></footer>}
       <div className="toast" role="status" aria-live="polite">{toast && <span key={toast.n} className="tape">{toast.text}</span>}</div>
     </>
   );

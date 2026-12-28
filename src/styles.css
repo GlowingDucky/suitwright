@@ -10,7 +10,7 @@
 
 *, *::before, *::after { box-sizing: border-box; min-width: 0; }
 html { scroll-padding-top: 76px; -webkit-text-size-adjust: 100%; }
-body { margin: 0; background: var(--paper); color: var(--ink); font: 400 16px/1.5 "Archivo Variable", system-ui, sans-serif; font-stretch: 100%; overflow-x: clip; }
+body { margin: 0; background: var(--paper); color: var(--ink); font: 400 16px/1.5 "Archivo Variable", system-ui, sans-serif; overflow-x: clip; }
 h1, h2, h3 { font-stretch: 116%; font-weight: 720; line-height: 1.12; letter-spacing: -.012em; margin: 0; text-wrap: balance; }
 h1 { font-size: clamp(30px, 3.4vw, 46px); line-height: 1.04; }
 h2 { font-size: 21px; margin: 30px 0 10px; }
@@ -227,6 +227,7 @@ dialog { border: 0; padding: 0; width: min(560px, calc(100vw - 24px)); max-heigh
   .top nav a { flex: 1; flex-direction: column; justify-content: center; gap: 2px; padding: 0 2px; font-size: 12.5px; border-bottom: 0; } .top nav a svg { display: block; } .top nav a[aria-current] { border-top-color: var(--tape); }
   .hero { display: block; min-height: 0; } .hero .hero-stage { position: relative; height: 54dvh; min-height: 340px; } .hero-copy { margin: 0; width: 100%; padding: 4px 16px 26px; } .hero h1 { font-size: 36px; } .hero-picks { right: 10px; gap: 6px; } .hero-picks button { width: 46px; height: 58px; } .hero-copy .btn { flex: 1 1 150px; } .hero .lead { font-size: 17px; }
   .split { display: block; height: auto; } .split > .stage { position: sticky; top: var(--head); height: 47dvh; z-index: 20; } .panel { overflow: visible; padding: 16px 16px 32px; } .tabs { margin: 0 -16px; padding: 0 6px; top: calc(var(--head) + 47dvh); z-index: 19; } .stage-bar { left: 8px; right: 8px; bottom: 8px; gap: 6px; flex-wrap: nowrap; overflow-x: auto; scrollbar-width: none; } .stage-bar .seg { flex: none; } .stage-bar .mini, .stage-bar .check { flex: none; } .how-to { top: 8px; left: 8px; right: 8px; max-width: none; font-size: 14px; padding: 7px 12px; }
+  .tag { font-size: 11.5px; padding: 1px 7px 2px; }
   .cards { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 22px 14px; } .card-name { font-size: 15px; }
   .how-row { grid-template-columns: minmax(0, 1fr); gap: 16px; } .how-row:nth-child(odd) .how-pic { order: 0; }
   .share { grid-template-columns: minmax(0, 1fr); } .share-pic { max-width: 220px; } .offer { flex-direction: column; align-items: flex-start; } .shoplist li { grid-template-columns: minmax(0, 1fr); gap: 8px; }

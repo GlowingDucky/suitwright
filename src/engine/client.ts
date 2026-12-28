@@ -1,11 +1,13 @@
 import EngineWorker from './worker?worker&inline';
 import type { Req, Res } from './worker';
+import wasm from 'manifold-3d/manifold.wasm?url';
 
 let w: Worker | null = null, seq = 0;
 const open = new Map<number, { on?: (r: Res) => void; ok: (r: Res[]) => void; no: (e: Error) => void; got: Res[] }>();
 function worker() {
   if (!w) {
     w = new EngineWorker();
+    w.postMessage({ n: 0, q: { t: 'init', wasm: wasm.startsWith('data:') ? wasm : new URL(wasm, document.baseURI).href } });
     w.onmessage = (e: MessageEvent<Res>) => {
       const r = e.data, o = open.get(r.n);
       if (!o) return;
