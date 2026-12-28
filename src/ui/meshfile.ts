@@ -2,40 +2,61 @@ import * as THREE from 'three';
 /** Reads a phone or desktop scan. Loaders are fetched only when someone uses one. */
 export async function readMesh(f: File, colours = false): Promise<{ pos: Float32Array; idx: Uint32Array | null; rgb?: Uint8Array }> {
   const ext = f.name.split('.').pop()?.toLowerCase(), buf = await f.arrayBuffer();
-  let root: THREE.Object3D | THREE.BufferGeometry;
+  let root: THREE.Object3D | THREE.BufferGeometry, paint: Glb['paint'] = async () => null;
   if (ext === 'stl') root = new (await import('three/examples/jsm/loaders/STLLoader.js')).STLLoader().parse(buf);
   else if (ext === 'ply') root = new (await import('three/examples/jsm/loaders/PLYLoader.js')).PLYLoader().parse(buf);
   else if (ext === 'obj') root = new (await import('three/examples/jsm/loaders/OBJLoader.js')).OBJLoader().parse(new TextDecoder().decode(buf));
   else if (ext === 'glb' || ext === 'gltf') {
-    const l = new (await import('three/examples/jsm/loaders/GLTFLoader.js')).GLTFLoader(); l.setMeshoptDecoder((await import('three/examples/jsm/libs/meshopt_decoder.module.js')).MeshoptDecoder); // generators pack their files this way
-    l.register((q) => { (q as unknown as { textureLoader: THREE.Loader }).textureLoader = new THREE.TextureLoader(q.options.manager); return { name: 'pictures' }; }); // through an image tag: some hosts forbid the other way
-    root = (await l.parseAsync(buf, '').catch((e) => { throw new Error(/draco|ktx|decoder/i.test(String(e)) ? 'This GLB is packed in a way that cannot be opened here. Download it again as STL or OBJ.' : 'This GLB cannot be read. Download it again, or use STL or OBJ.'); })).scene;
+    const g = await openGlb(buf); root = g.scene; paint = g.paint;
   } else if (ext === '3mf') root = new (await import('three/examples/jsm/loaders/3MFLoader.js')).ThreeMFLoader().parse(buf);
   else throw new Error(`Cannot read .${ext} files. Use STL, OBJ, 3MF, PLY or GLB.`);
   const out: { p: Float32Array; c: Uint8Array | null }[] = [];
-  const add = (g: THREE.BufferGeometry, m?: THREE.Matrix4, mat?: THREE.MeshStandardMaterial) => {
-    const src = g.getAttribute('position'), ix = g.index, n = ix ? ix.count : src.count, p = new Float32Array(n * 3), v = new THREE.Vector3(), look = colours && ext === 'glb' ? colourOf(g, mat) : null, c = look && new Uint8Array(n * 3);
+  const add = async (g: THREE.BufferGeometry, m?: THREE.Matrix4, mat?: THREE.MeshStandardMaterial) => {
+    const src = g.getAttribute('position'), ix = g.index, n = ix ? ix.count : src.count, p = new Float32Array(n * 3), v = new THREE.Vector3(), look = colours && ext === 'glb' ? colourOf(g, await paint(mat)) : null, c = look && new Uint8Array(n * 3);
     for (let i = 0; i < n; i++) { const k = ix ? ix.getX(i) : i; v.fromBufferAttribute(src, k); if (m) v.applyMatrix4(m); p[i * 3] = v.x; p[i * 3 + 1] = v.y; p[i * 3 + 2] = v.z; if (c) look!(k, c, i * 3); }
     out.push({ p, c });
   };
-  if (root instanceof THREE.BufferGeometry) { if (ext === 'ply' && !root.index) throw new Error('This PLY holds only points. Export it as a mesh.'); add(root); } else { root.updateMatrixWorld(true); root.traverse((o) => { const m = o as THREE.Mesh; if (m.isMesh) add(m.geometry, m.matrixWorld, (Array.isArray(m.material) ? m.material[0] : m.material) as THREE.MeshStandardMaterial); }); }
+  if (root instanceof THREE.BufferGeometry) { if (ext === 'ply' && !root.index) throw new Error('This PLY holds only points. Export it as a mesh.'); await add(root); } else { root.updateMatrixWorld(true); const l: THREE.Mesh[] = []; root.traverse((o) => { if ((o as THREE.Mesh).isMesh) l.push(o as THREE.Mesh); }); for (const m of l) await add(m.geometry, m.matrixWorld, matOf(m)); }
   const n = out.reduce((a, q) => a + q.p.length, 0), pos = new Float32Array(n), rgb = out.some((q) => q.c) ? new Uint8Array(n).fill(128) : undefined;
   let o = 0; for (const q of out) { pos.set(q.p, o); if (q.c) rgb!.set(q.c, o); o += q.p.length; }
   if (n < 900) throw new Error('There is no usable surface in this file.');
   return thin(pos, rgb);
 }
 
+const matOf = (m: THREE.Mesh) => (Array.isArray(m.material) ? m.material[0] : m.material) as THREE.MeshStandardMaterial;
+interface Paint { d: Uint8ClampedArray; w: number; h: number; uv: string; at: [number, number, number, number]; tint: number[] }
+export interface Glb { scene: THREE.Object3D; paint: (m?: THREE.Material) => Promise<Paint | null>; credit: { author?: string; license?: string; source?: string; title?: string } }
+/**
+ * Opens a GLB for its shape and its main colours. A game character can carry eighty large pictures for shine and bumps,
+ * enough to run a phone out of memory, so they are taken out first and the colour pictures are read one at a time.
+ */
+export async function openGlb(buf: ArrayBuffer): Promise<Glb> {
+  const l = new (await import('three/examples/jsm/loaders/GLTFLoader.js')).GLTFLoader(); l.setMeshoptDecoder((await import('three/examples/jsm/libs/meshopt_decoder.module.js')).MeshoptDecoder); // generators pack their files this way
+  const bad = (e: unknown): never => { throw new Error(/draco|ktx|decoder/i.test(String(e)) ? 'This GLB is packed in a way that cannot be opened here. Download it again as STL or OBJ.' : 'This GLB cannot be read. Download it again, or use STL or OBJ.'); };
+  const v = new DataView(buf); if (buf.byteLength < 28 || v.getUint32(0, true) !== 0x46546c67) return { scene: (await l.parseAsync(buf, '').catch(bad)).scene, paint: async () => null, credit: {} };
+  let j: any; const n = v.getUint32(12, true); try { j = JSON.parse(new TextDecoder().decode(new Uint8Array(buf, 20, n))); } catch (e) { bad(e); }
+  const bin = new Uint8Array(buf, Math.min(buf.byteLength, 28 + n)), mats: any[] = j.materials ?? [], tex: any[] = j.textures ?? [], imgs: any[] = j.images ?? [], views: any[] = j.bufferViews ?? [];
+  const look = mats.map((m) => { const p = m.pbrMetallicRoughness ?? {}, q = p.baseColorTexture ?? m.extensions?.KHR_materials_pbrSpecularGlossiness?.diffuseTexture, t = q && tex[q.index], im = t && imgs[t.source ?? t.extensions?.EXT_texture_webp?.source], x = q?.extensions?.KHR_texture_transform ?? {}; return { im, uv: x.texCoord ?? q?.texCoord ?? 0, at: [x.offset?.[0] ?? 0, x.offset?.[1] ?? 0, x.scale?.[0] ?? 1, x.scale?.[1] ?? 1] as Paint['at'], tint: (p.baseColorFactor ?? [1, 1, 1]) as number[] }; });
+  const plain = (e?: string[]) => e?.filter((q) => !/texture|material/i.test(q)); j.materials = mats.map((m, i) => ({ name: m.name, doubleSided: m.doubleSided, extras: { paint: i } })); delete j.textures; delete j.images; delete j.samplers; delete j.animations; j.extensionsUsed = plain(j.extensionsUsed); j.extensionsRequired = plain(j.extensionsRequired); for (const m of j.meshes ?? []) for (const p of m.primitives ?? []) if (p.extensions) delete p.extensions.KHR_materials_variants;
+  let text = new TextEncoder().encode(JSON.stringify(j)); if (text.length % 4) { const t = new Uint8Array(text.length + 4 - (text.length % 4)).fill(32); t.set(text); text = t; }
+  const out = new Uint8Array(28 + text.length + bin.length), w = new DataView(out.buffer); w.setUint32(0, 0x46546c67, true); w.setUint32(4, 2, true); w.setUint32(8, out.length, true); w.setUint32(12, text.length, true); w.setUint32(16, 0x4e4f534a, true); out.set(text, 20); w.setUint32(20 + text.length, bin.length, true); w.setUint32(24 + text.length, 0x004e4942, true); out.set(bin, 28 + text.length);
+  const scene = (await l.parseAsync(bin.length ? out.buffer : out.buffer.slice(0, 20 + text.length), '').catch(bad)).scene; let last: { i: number; p: Paint | null } | null = null;
+  const paint = async (m?: THREE.Material): Promise<Paint | null> => {
+    const i = m?.userData.paint as number | undefined, q = i === undefined ? undefined : look[i]; if (i === undefined || !q) return null; if (last?.i === i) return last.p;
+    let p: Paint | null = null; const b = q.im?.bufferView !== undefined ? views[q.im.bufferView] : null, srgb = q.tint.map((c) => Math.pow(Math.max(0, c), 1 / 2.2));
+    if (b) try { const k0 = await createImageBitmap(new Blob([bin.slice(b.byteOffset ?? 0, (b.byteOffset ?? 0) + b.byteLength)], { type: q.im.mimeType ?? 'image/png' })), k = Math.min(1, 2048 / Math.max(k0.width, k0.height)), c = document.createElement('canvas'); c.width = Math.max(1, Math.round(k0.width * k)); c.height = Math.max(1, Math.round(k0.height * k)); const x = c.getContext('2d', { willReadFrequently: true })!; x.drawImage(k0, 0, 0, c.width, c.height); k0.close(); p = { d: x.getImageData(0, 0, c.width, c.height).data, w: c.width, h: c.height, uv: q.uv ? `uv${q.uv}` : 'uv', at: q.at, tint: srgb }; c.width = c.height = 0; } catch { /* a picture this browser cannot show */ }
+    p ??= q.tint.some((c) => c < 0.999) ? { d: new Uint8ClampedArray([255, 255, 255, 255]), w: 1, h: 1, uv: '', at: [0, 0, 1, 1], tint: srgb } : null; last = { i, p }; return p;
+  };
+  return { scene, paint, credit: j.asset?.extras ?? {} };
+}
+export type Look = (v: number, out: Uint8Array, at: number) => void;
+export const pick = (p: Paint, u: number, v: number, o: Uint8Array, at: number) => { const wrap = (t: number, s: number) => { const q = Math.floor((t - Math.floor(t)) * s); return Math.min(s - 1, Math.max(0, q)); }, i = (wrap(v * p.at[3] + p.at[1], p.h) * p.w + wrap(u * p.at[2] + p.at[0], p.w)) * 4; for (let k = 0; k < 3; k++) o[at + k] = p.d[i + k] * (p.tint[k] ?? 1); };
 /** Reads the painted colour at a point: from the picture on the model, from colours stored per point, or the plain material. */
-function colourOf(g: THREE.BufferGeometry, m?: THREE.MeshStandardMaterial): ((v: number, out: Uint8Array, at: number) => void) | null {
-  const uv = g.getAttribute('uv'), img = m?.map?.image as (CanvasImageSource & { width: number; height: number }) | undefined, col = g.getAttribute('color');
-  if (uv && img?.width) {
-    const k = Math.min(1, 2048 / Math.max(img.width, img.height)), w = Math.max(1, Math.round(img.width * k)), h = Math.max(1, Math.round(img.height * k)), c = document.createElement('canvas'); c.width = w; c.height = h;
-    const x = c.getContext('2d', { willReadFrequently: true }); if (!x) return null; x.drawImage(img, 0, 0, w, h); const d = x.getImageData(0, 0, w, h).data, wrap = (t: number, s: number) => { const q = Math.floor((t - Math.floor(t)) * s); return Math.min(s - 1, Math.max(0, q)); };
-    return (v, o, at) => { const i = (wrap(uv.getY(v), h) * w + wrap(uv.getX(v), w)) * 4; o[at] = d[i]; o[at + 1] = d[i + 1]; o[at + 2] = d[i + 2]; };
-  }
-  const q = new THREE.Color();
+function colourOf(g: THREE.BufferGeometry, p: Paint | null): Look | null {
+  const uv = p && (g.getAttribute(p.uv) ?? g.getAttribute('uv')), col = g.getAttribute('color'), q = new THREE.Color();
+  if (p && uv) return (v, o, at) => pick(p, uv.getX(v), uv.getY(v), o, at);
   if (col) return (v, o, at) => { q.setRGB(col.getX(v), col.getY(v), col.getZ(v)).convertLinearToSRGB(); o[at] = q.r * 255; o[at + 1] = q.g * 255; o[at + 2] = q.b * 255; };
-  return null;
+  return p ? (_, o, at) => pick(p, 0, 0, o, at) : null;
 }
 
 const MOST = 2_000_000;

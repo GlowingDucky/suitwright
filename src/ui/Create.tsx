@@ -13,6 +13,8 @@ import { shapeOf, StageView } from '../three/StageView';
 import { Prompt } from './Ai';
 import { Busy, Check, Dialog, Icon, Rule, Seg } from './bits';
 import { Moves } from './Moves';
+import { openFigure } from './Figure';
+import { isFigure } from './figurefile';
 import { go } from './route';
 
 const PIC = import.meta.glob('../assets/create/*.jpg', { eager: true, query: '?url', import: 'default' }) as Record<string, string>;
@@ -44,7 +46,7 @@ export function Create() {
   const app = useApp(), blank = () => { app.open({ ...bare(), name: 'My design', parts: {} }); go('studio-draw'); };
   const R: [string, string, string, string, () => void][] = [
     ['sculpt', 'Sculpt it from pictures', 'For horns, scars, folds and battered metal. Mark the pieces in photos from several sides. A 3D generator sculpts each one with real depth, then it is carved hollow to your body.', 'Add pictures', () => go('create-sculpt')],
-    ['files', 'Bring model files', 'Downloaded, bought or modelled yourself. They are bent to your body, cut for your printer and get joints. This is the way to a character you know.', 'Add files', () => go('create-files')],
+    ['files', 'Bring model files', 'Downloaded, bought or modelled yourself. They are bent to your body, cut for your printer and get joints. A whole rigged character is taken apart into pieces first.', 'Add files', () => go('create-files')],
     ['draw', 'Draw your own plates', 'Start with smooth armour that already fits. Draw panels, holes and logos on a flat pattern, or trace a picture. The suit changes while you draw.', 'Start with blank plates', blank],
     ['remix', 'Change a finished suit', 'Pick one from the community, swap the style of any piece, recolour it, age it and add your own shapes on top.', 'Pick a suit', () => { go('discover'); setTimeout(() => document.getElementById('suits')?.scrollIntoView(), 120); }],
   ];
@@ -85,7 +87,7 @@ function Known() {
 export function Files() {
   const app = useApp(), { recipe, units } = app, body = useApp((s) => s.body()), { add, place, busy, errs, lost, setLost } = useAdd(), [sel, setSel] = useState<PartId | null>(null), [paint, setPaint] = useState<number | null>(null), [ask, setAsk] = useState<File[] | null>(null), stage = useRef<Stage | null>(null), tick = useFiles((s) => s.tick);
   const mine = PART_IDS.filter((p) => cfg(recipe, p).file), gone = useMemo(() => missing(recipe), [recipe, tick]);
-  const drop = (f: File[]) => { if (!f.length) return; if (mine.length || !activeParts(recipe).length) void add(f, false); else setAsk(f); };
+  const drop = async (f: File[]) => { if (!f.length) return; if (f.length === 1 && (await isFigure(f[0]))) return void openFigure(f[0]); if (mine.length || !activeParts(recipe).length) void add(f, false); else setAsk(f); };
   const face = (h: { key: string; tri: number } | null) => {
     if (!h) return; const right = h.key.endsWith('R'), id = PART_IDS.find((p) => h.key === p || h.key === p + 'L' || h.key === p + 'R')!, c = cfg(recipe, id), slot = right && c.fileR ? 'fileR' : 'file', f = c[slot], raw = f && getRaw(f.id);
     if (!f || !raw || paint === null) { setSel(id); return; }
@@ -100,11 +102,11 @@ export function Files() {
       <div className="panel">
         <a className="link" href="#create">All ways to create</a><h1 className="panel-h1">Your model files</h1>
         <p className="by">Fitted to {body.name === 'Me' ? 'you' : body.name}, {tall(body.m.height, units)}. <a href="#body">Change body</a></p>
-        <Drop onFiles={drop}><b>Add STL, OBJ, 3MF, PLY or GLB</b><span>All at once is fine. Names like "left forearm" are recognised.</span></Drop>
+        <Drop onFiles={(f) => void drop(f)}><b>Add STL, OBJ, 3MF, PLY or GLB</b><span>All at once is fine. Names like "left forearm" are recognised. A whole rigged character works too.</span></Drop>
         {busy && <Busy>{busy}</Busy>}{errs.map((e) => <p className="alert" key={e}><Icon n="warn" />{e}</p>)}
         {!mine.length && !busy && <p className="note">No files at hand? <button className="link" onClick={() => { const l = example(); l.forEach(keepRaw); place(l, true); }}>Try it with five example files</button>, made for someone of 174 cm.</p>}
         {gone.length > 0 && <div className="alert soft"><Icon n="warn" /><div>This suit uses {gone.length === 1 ? 'a file' : `${gone.length} files`} you do not have on this device. Get your own copy and drop it here, the fit is already set.<ul className="gone">{gone.map((f) => <li key={f.id}>{f.name}{f.url && <>, <a href={f.url} target="_blank" rel="noreferrer">where to get it</a></>}</li>)}</ul></div></div>}
-        {lost.length > 0 && <div className="lost"><h2>Which piece is this?</h2>{lost.map((r) => <div key={r.id} className="row"><b>{r.name}</b><select aria-label={`Piece for ${r.name}`} defaultValue="" onChange={(e) => { const [id, side] = e.target.value.split(':') as [PartId, string]; app.part(id, { on: true, ...(side === 'R' && cfg(recipe, id).file ? { fileR: seat(r, body, recipe, id, true) } : { file: seat(r, body, recipe, id, side === 'R') }) }); setLost(lost.filter((x) => x !== r)); setSel(id); }}><option value="" disabled>Choose</option>{PART_IDS.flatMap((p) => (PARTS[p].lr ? [[`${p}:L`, `${PARTS[p].label}, left`], [`${p}:R`, `${PARTS[p].label}, right`]] : [[p, PARTS[p].label]])).map(([v, t]) => <option key={v} value={v}>{t}</option>)}</select><button className="icon" aria-label={`Leave out ${r.name}`} onClick={() => setLost(lost.filter((x) => x !== r))}><Icon n="close" s={18} /></button></div>)}</div>}
+        {lost.length > 0 && <div className="lost"><h2>Which piece is this?</h2>{lost.map((r) => <div key={r.id} className="row"><b>{r.name}</b><select aria-label={`Piece for ${r.name}`} defaultValue="" onChange={(e) => { const [id, side] = e.target.value.split(':') as [PartId, string]; app.part(id, { on: true, ...(side === 'R' && cfg(recipe, id).file ? { fileR: seat(r, body, recipe, id, true) } : { file: seat(r, body, recipe, id, side === 'R') }) }); setLost(lost.filter((x) => x !== r)); setSel(id); }}><option value="" disabled>Choose</option>{PART_IDS.flatMap((p) => (PARTS[p].lr ? [[`${p}:L`, `${PARTS[p].label}, left`], [`${p}:R`, `${PARTS[p].label}, right`]] : [[p, PARTS[p].label]])).map(([v, t]) => <option key={v} value={v}>{t}</option>)}</select><button className="btn small" onClick={() => { setLost(lost.filter((x) => x !== r)); void openFigure(r); }}>It is a whole figure</button><button className="icon" aria-label={`Leave out ${r.name}`} onClick={() => setLost(lost.filter((x) => x !== r))}><Icon n="close" s={18} /></button></div>)}</div>}
         {mine.length > 0 && <>
           <h2>Pieces</h2><ul className="filelist">{mine.map((id) => <Piece key={id} id={id} open={sel === id} toggle={() => { setPaint(null); setSel(sel === id ? null : id); }} />)}</ul>
           <h2>Paint areas</h2><p className="note">A file has one colour until you say otherwise. Pick a paint, then click areas on the suit.</p>

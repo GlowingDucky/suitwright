@@ -9,6 +9,7 @@ import type { Solid } from './patch';
 import { rigFor } from './body';
 import { getRaw } from './import';
 import { type Seat, tint, wearable, type Worn } from './wear';
+import { type Frame, type Piece, solidPiece, splitFigure } from './figure';
 import { example, EXAMPLE, type Example } from '../sculpt/example';
 
 export type Req =
@@ -20,8 +21,10 @@ export type Req =
   | { t: 'wear'; body: Body; recipe: Recipe; id: PartId; src: string; seat: Seat; how: Parameters<typeof wearable>[6]; name: string; as: string }
   | { t: 'prep'; id: string; name: string; pos: Float32Array; rgb?: Uint8Array }
   | { t: 'example'; kind: Example }
+  | { t: 'split'; pos: Float32Array; code: Uint8Array; layer: Uint8Array; frame: Frame }
+  | { t: 'solid'; body: Body; recipe: Recipe; frame: Frame; piece: Piece; pos: Float32Array; rgb?: Uint8Array; id: string; name: string; most: number }
   | { t: 'joint'; kind: 'key' | 'pin' | 'loop25' | 'loop40'; tol: number };
-export type Res = { n: number } & ({ part: CutPart; id: PartId } | { motion: MoveResult[]; recipe?: Recipe; solved?: boolean } | { solid: Solid } | { worn: Worn } | { raw: Raw } | { done: true } | { error: string });
+export type Res = { n: number } & ({ part: CutPart; id: PartId } | { motion: MoveResult[]; recipe?: Recipe; solved?: boolean } | { solid: Solid } | { worn: Worn } | { split: Uint8Array } | { raw: Raw; middle?: [number, number, number] | null } | { done: true } | { error: string });
 
 // The worker is inlined as a blob, so it cannot resolve files next to the page. The page tells it where the wasm is.
 let wasmUrl = '';
@@ -38,6 +41,8 @@ self.onmessage = async (e: MessageEvent<{ n: number; q: Req }>) => {
   if (q.t === 'mesh') { addRaw(q.raw); return; }
   try {
     if (q.t === 'prep') { const raw = prepare(q.id, q.name, q.pos, null, q.rgb); addRaw(raw); post({ raw }); post({ done: true }); return; }
+    if (q.t === 'split') { post({ split: splitFigure(q.pos, q.code, q.layer, q.frame) }); post({ done: true }); return; }
+    if (q.t === 'solid') { const s = solidPiece(rigFor(q.body), q.recipe, q.frame, q.piece, q.pos, q.rgb, q.id, q.name, q.most); addRaw(s.raw); post(s); post({ done: true }); return; }
     if (q.t === 'example') { const m = example(q.kind), raw = prepare(EXAMPLE[q.kind], `Reef ${q.kind === 'helm' ? 'helmet' : q.kind === 'pauldron' ? 'shoulder' : 'forearm'}`, m.pos, null, m.rgb); addRaw(raw); post({ raw }); post({ done: true }); return; }
     const mf = await kernel(bytes);
     if (q.t === 'cut') {

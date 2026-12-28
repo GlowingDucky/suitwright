@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { decodeRecipe } from '../engine/recipe';
 import { tall, useApp } from '../store';
 import { AiPage } from './Ai';
+import { Figure } from './Figure';
 import { Sculpt } from './Sculpt';
 import { BodyPage } from './BodyPage';
 import { Icon, type IconId } from './bits';
@@ -27,7 +28,7 @@ export function App() {
         <nav aria-label="Main">{NAV.map(([id, label, icon]) => <a key={id} href={`#${id}`} aria-current={page === id || (id === 'discover' && page === 'suit') ? 'page' : undefined}><Icon n={icon} /><span>{id === 'shops' ? <><i className="wide">Print </i>shops</> : label}</span></a>)}</nav>
         <a className="me" href="#body" aria-label={`Fitted to ${body.name}, ${tall(body.m.height, units)}`}><Icon n="tape" />{tall(body.m.height, units)}</a><a className="me" href="#workshop" aria-label="My suits and settings"><Icon n="gear" /></a></header>
       <main key={view}>
-        {page === 'create' ? arg === 'files' ? <Files /> : arg === 'ai' ? <AiPage /> : arg === 'sculpt' ? <Sculpt /> : <Create /> : page === 'body' ? <BodyPage /> : page === 'studio' ? <Studio tab={(['shape', 'draw', 'fit', 'colour', 'straps', 'cut', 'move'].includes(arg) ? arg : 'shape') as TabId} /> : page === 'print' ? <Print /> : page === 'shops' ? <Shops /> : page === 'workshop' ? <Settings /> : page === 'suit' ? <SuitPage id={arg} /> : <Discover />}
+        {page === 'create' ? arg === 'files' ? <Files /> : arg === 'ai' ? <AiPage /> : arg === 'sculpt' ? <Sculpt /> : arg === 'figure' ? <Figure /> : <Create /> : page === 'body' ? <BodyPage /> : page === 'studio' ? <Studio tab={(['shape', 'draw', 'fit', 'colour', 'straps', 'cut', 'move'].includes(arg) ? arg : 'shape') as TabId} /> : page === 'print' ? <Print /> : page === 'shops' ? <Shops /> : page === 'workshop' ? <Settings /> : page === 'suit' ? <SuitPage id={arg} /> : <Discover />}
       </main>
       {(['discover', 'print', 'shops', 'workshop'].includes(page) || route === 'create') && <footer className="foot"><div className="wrap"><p><b>Suitwright</b> makes costumes, not protection. Printed armour does not stop anything harder than a hug.</p><p>Make your own characters. If you build someone else's design, ask them and give credit.</p></div></footer>}
       <div className="toast" role="status" aria-live="polite">{toast && <span key={toast.n} className="tape">{toast.text}</span>}</div>

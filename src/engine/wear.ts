@@ -17,12 +17,12 @@ type Box = { lo: V3; hi: V3 };
 const boxOf = (p: ArrayLike<number>): Box => { const lo: V3 = [1e9, 1e9, 1e9], hi: V3 = [-1e9, -1e9, -1e9]; for (let i = 0; i < p.length; i += 3) for (let k = 0; k < 3; k++) { if (p[i + k] < lo[k]) lo[k] = p[i + k]; if (p[i + k] > hi[k]) hi[k] = p[i + k]; } return { lo, hi }; };
 const mid = (b: Box) => b.lo.map((v, k) => (v + b.hi[k]) / 2) as V3;
 /** Room between skin and plate, the same everywhere in the app. */
-const padOf = (r: Recipe, id: PartId, room: number) => r.pad * (id === 'helm' ? 1 : 0.85) + (id === 'helm' ? 4 : 0) + room;
+export const padOf = (r: Recipe, id: PartId, room: number) => r.pad * (id === 'helm' ? 1 : 0.85) + (id === 'helm' ? 4 : 0) + room;
 
 /** Pieces that wrap a limb, with the part of the body inside them. */
-const TUBE: Partial<Record<PartId, SegId>> = { helm: 'helm', gorget: 'torso', chest: 'torso', back: 'torso', abdomen: 'torso', belt: 'torso', upperarm: 'arm', forearm: 'fore', thigh: 'thigh', shin: 'shin' };
+export const TUBE: Partial<Record<PartId, SegId>> = { helm: 'helm', gorget: 'torso', chest: 'torso', back: 'torso', abdomen: 'torso', belt: 'torso', upperarm: 'arm', forearm: 'fore', thigh: 'thigh', shin: 'shin' };
 /** Which body parts can be in the way of a piece, as skin and the bone that carries it. */
-const NEAR: Partial<Record<PartId, [SegId, string][]>> = {
+export const NEAR: Partial<Record<PartId, [SegId, string][]>> = {
   pauldron: [['arm', 'armL'], ['torso', 'chest']], elbow: [['arm', 'armL'], ['fore', 'foreL']], hand: [['hand', 'handL'], ['fore', 'foreL']], tasset: [['thigh', 'thighL'], ['torso', 'torso']], knee: [['thigh', 'thighL'], ['shin', 'shinL']], boot: [['foot', 'footL'], ['shin', 'shinL']],
 };
 
@@ -159,7 +159,7 @@ function deep(mf: MF, p: Float32Array, idx: Uint32Array, wall: number): Manifold
 
 export interface Worn { raw: Raw; /** Nudge that puts the result exactly where it was carved, and the size it was carved at. */ pos: V3; size: number; report: { rebuilt: boolean; pierced: number; /** The body shows through where the piece should cover it. */ pokes: boolean; crumbs: number; grams: number } }
 /** Takes the body out of a sculpt, and whatever is thicker than a wall needs to be. With `grow` it may get larger until the body no longer pokes through. */
-export function wearable(mf: MF, rig: Rig, r: Recipe, id: PartId, raw: Raw, seat0: Seat, o: { room: number; wall: number; grow?: boolean; eyes?: NonNullable<FileRef['from']>['eyes'] }, name: string, newId: string): Worn {
+export function wearable(mf: MF, rig: Rig, r: Recipe, id: PartId, raw: Raw, seat0: Seat, o: { room: number; wall: number; grow?: boolean; /** Covers only some sides on purpose, so skin beside it is not a mistake. */ open?: boolean; eyes?: NonNullable<FileRef['from']>['eyes'] }, name: string, newId: string): Worn {
   const plate = plainPlate(rig, r, id), idx = raw.idx.slice(), pad = padOf(r, id, o.room), old: Manifold[] = [], t = <T extends Manifold>(m: T) => { old.push(m); return m; };
   if (seat0.flip) for (let i = 0; i < idx.length; i += 3) { const q = idx[i + 1]; idx[i + 1] = idx[i + 2]; idx[i + 2] = q; }
   let seat = seat0, p = seated(raw, seat, plate), S: Manifold | null = null, rebuilt = false, pierced = 0, core!: Manifold;
@@ -167,6 +167,7 @@ export function wearable(mf: MF, rig: Rig, r: Recipe, id: PartId, raw: Raw, seat
   if (!S) { S = t(reskin(mf, p, idx)); rebuilt = true; }
   for (let go = 0; ; go++) {
     const bx = S.boundingBox(); core = t(bodyCore(mf, rig, id, pad, { lo: [...bx.min] as V3, hi: [...bx.max] as V3 })); if (core.status() !== 'NoError') throw new Error('The body could not be taken out of this piece.');
+    if (o.open) break;
     // Share of the body that sticks out through the sculpt between its own top and bottom, not counting open sides.
     const sz = bx.max.map((v, k) => v - bx.min[k]), slab = t(t(mf.Manifold.cube([sz[0], sz[1] * 0.6, sz[2]], false)).translate([bx.min[0], bx.min[1] + sz[1] * 0.2, bx.min[2]])), inside = t(core.intersect(slab)), front = TUBE[id] ? inside : t(inside.trimByPlane(...FACE(id, plate))), free = t(front.subtract(S));
     pierced = front.volume() > 1 ? clamp(free.volume() / front.volume(), 0, 1) : 0;

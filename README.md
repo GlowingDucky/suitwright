@@ -47,6 +47,8 @@ It is told to design something new. A picture of a known character only gives mo
 
 No generator connected? The same screen saves the cropped pictures, you sculpt them on the generator's own site and bring the file back. "Try the example" shows step 4 with three sculpts of our own.
 
+**From a whole character.** Drop a rigged GLB, the kind games and animators use, on the same page as your other files. Suitwright reads the bone names (Mixamo, Unreal, Maya, 3ds Max, Rigify and lookalikes), stands the figure up straight and sorts every bit of surface into helmet, chest, arms and legs. Spikes and rivets go with the plate they sit on. You click away skin, cloth and weapons. Each remaining piece is filled towards the limb, scaled to yours, hollowed and given a wall, left and right on their own. A figure without a skeleton works too if it stands straight, but its joints are a guess.
+
 Use pictures you made or may use. A design by someone else stays theirs, also as a sculpt. Sharing a suit never shares the file.
 
 ## Run it
@@ -92,6 +94,7 @@ src/engine/   no DOM, no React, runs in Node and in a worker
   estimate.ts   plastic, time, cost, shop quotes
   export.ts     STL, 3MF, the kit
 src/sculpt/   sculpting from pictures: boxes, jobs, carving, the example
+src/ui/figurefile.ts, src/engine/figure.ts   reading a rigged character and taking it apart
 server/       a small server for your own computer: the site plus the AI routes
 src/ai/       the AI designer: reading its lines, asking, versions
 src/three/    the 3D view and pictures
@@ -118,6 +121,7 @@ Only recipes, names and the maker's height are stored. Proportions are added whe
 
 - **AI designs differ in quality.** The files are always closed and in range, but taste is another matter. Eyes and vents can end up in odd places, so look at the helmet before you print, and use the change box.
 - **The sculpt route was built without a real sculpt.** The connection to fal.ai follows its documentation and is tested against a stand-in. Carving is tested on sculpts we computed ourselves: helmets, shoulders, arms, chests, shins and knees with spikes, relief and holes in the mesh. Expect surprises with the first real ones, and look at the inside before you print.
+- Whole characters were tested on a rigged figure of our own in several poses and naming styles. Game figures carry fine scratches and seams as painted light and shadow, so those show in the colours and not in the print. Details under about 1.5 mm are lost.
 - Generators guess what no picture shows. Straps, chain mail, fur, leather and lights are better bought or sewn than sculpted.
 - **Not proven on a printer yet.** The files are checked for being closed, in one piece and within the bed, and the joints are there, but nobody has printed a suit. Print one forearm and one joint first.
 - Bringing files was tested on our own armour, turned and rescaled, not on files from many different modellers. A file with holes is flagged and has to be repaired first. Domes, such as shoulders and knees, are cut but get no joints. Very thick or very ornate insides fit less closely.
