@@ -17,6 +17,8 @@ function start(onfail: () => void) {
   k.onerror = (e) => { for (const o of open.values()) o.no(new Error(e.message || 'The geometry engine stopped.')); open.clear(); onfail(); }; return k;
 }
 const worker = () => (w ??= start(() => { sent.clear(); w = null; }));
+/** Starts the main worker afresh when it is idle. The geometry engine keeps all memory it ever used. */
+export function renew() { if (!w || open.size) return; w.terminate(); w = null; sent.clear(); }
 /** Extra workers for the heavy, independent job of making print shapes. They are closed afterwards, because each holds a lot of memory. */
 export function crew(n: number): { lanes: number; ask: (lane: number, q: Req) => Promise<Res[]>; close: () => void } {
   const l = Array.from({ length: n }, () => start(() => undefined));

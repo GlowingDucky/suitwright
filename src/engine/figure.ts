@@ -75,10 +75,11 @@ export function refineFrame(p: Float32Array, f0: Frame): Frame {
     const by = new Map<number, V3[]>(); for (const m of mids) { const c = roleAt(f, m), l = by.get(c); if (l) l.push(m); else by.set(c, [m]); }
     const of = (s: 'L' | 'R', ...r: Role[]) => r.flatMap((x) => by.get(ROLES.indexOf(x) * 2 + (s === 'R' ? 1 : 0)) ?? []), g: Frame = { ...f, arm: { ...f.arm }, leg: { ...f.leg } };
     for (const s of ['L', 'R'] as const) {
-      const a = f.arm[s], P = of(s, 'upper', 'fore', 'hand'), d = sub(a[3], a[0]), D = dot(d, d), cut = (t: number, w: number) => middle(P.filter((v) => Math.abs(dot(sub(v, a[0]), d) / D - t) < w)), on = (m: V3 | null, t: number, was: V3): V3 => { if (!m) return was; const e = t - dot(sub(m, a[0]), d) / D; return add(m, mul(d, e)); }; // back to exactly this far down the arm
+      const a = [...f.arm[s]] as Chain, P = of(s, 'upper', 'fore', 'hand'); { const u = unit(sub(a[3], a[0])), l = P.map((v) => dot(sub(v, a[0]), u)).sort((x, y) => x - y); if (l.length > 40) { const t = clamp(q(l, 0.995), len(sub(a[3], a[0])) * 0.9, len(sub(a[3], a[0])) * 1.3), m = middle(P.filter((v) => dot(sub(v, a[0]), u) > t * 0.9)); if (m) a[3] = add(m, mul(u, t - dot(sub(m, a[0]), u))); } }
+      const d = sub(a[3], a[0]), D = dot(d, d), cut = (t: number, w: number) => middle(P.filter((v) => Math.abs(dot(sub(v, a[0]), d) / D - t) < w)), on = (m: V3 | null, t: number, was: V3): V3 => { if (!m) return was; const e = t - dot(sub(m, a[0]), d) / D; return add(m, mul(d, e)); }; // back to exactly this far down the arm
       const e = on(cut(0.42, 0.06), 0.42, a[1]), w = on(cut(0.76, 0.05), 0.76, a[2]), u = on(cut(0.24, 0.05), 0.24, add(a[0], mul(sub(a[1], a[0]), 0.57))), top = add(e, mul(sub(u, e), 0.42 / 0.18)), half = (x: V3, y: V3) => mul(add(x, y), 0.5); g.arm[s] = [half(a[0], [clamp(top[0], a[0][0] - 45, a[0][0] + 45), a[0][1], clamp(top[2], a[0][2] - 45, a[0][2] + 45)]), e, w, a[3]];
       const l = f.leg[s], K = of(s, 'thigh', 'shin', 'foot'), H = l[0][1] - l[2][1], at = (y: number, was: V3): V3 => { const m = middle(K.filter((v) => Math.abs(v[1] - y) < H * 0.035)); return m ? [m[0], y, m[2]] : was; }, hip = at(l[0][1] - H * 0.12, l[0]), knee = at(l[1][1], l[1]), ank = at(l[2][1] + H * 0.09, l[2]);
-      g.leg[s] = [[hip[0] + (hip[0] - knee[0]) * 0.3, l[0][1], hip[2]], knee, [ank[0], l[2][1], ank[2]], [l[3][0] + ank[0] - l[2][0], l[3][1], Math.max(l[3][2], ank[2] + 60)]];
+      g.leg[s] = [[clamp(hip[0] + (hip[0] - knee[0]) * 0.3, l[0][0] - 12, l[0][0] + 12), l[0][1], clamp(hip[2], l[0][2] - 8, l[0][2] + 8)], knee, [ank[0], l[2][1], ank[2]], [l[3][0] + ank[0] - l[2][0], l[3][1], Math.max(l[3][2], ank[2] + 60)]];
     }
     f = g;
   }
@@ -204,14 +205,14 @@ export function fitSurface(rig: Rig, r: Recipe, f0: Frame, q: Piece, pos: Float3
   else { const h = f0.neck[1] - f0.hip[1]; A = [[(g + wide) / 2, 0, 0], [0, back1, 0], [0, 0, g]]; from = f0.hip; to = [0, j.hip[1], j.hip[2]]; line = [[f0.hip[0], f0.hip[1] - h * 0.6, f0.hip[2]], f0.hip, f0.neck, [f0.neck[0], f0.neck[1] + h * 0.3, f0.neck[2]]]; }
   const go = (v: V3): V3 => add(at3(A!, sub(v, from!)), to!), n = pos.length, p = new Float32Array(n);
   for (let i = 0; i < n; i += 3) { const v = go(mir([pos[i], pos[i + 1], pos[i + 2]])); p[i] = v[0]; p[i + 1] = v[1]; p[i + 2] = v[2]; }
-  const S = settle(rig, r, id, p, q.head && [(q.head[0] - f0.head[1]) * g, (q.head[1] - f0.head[1]) * g]), out = line!.map((v) => (id === 'helm' ? S.move(go(v)) : go(v))); let m: Float32Array | undefined;
+  const S = settle(rig, r, id, p, q.head && [(q.head[0] - f0.head[1]) * g, (q.head[1] - f0.head[1]) * g]), out = line!.map((v) => (id === 'helm' ? S.move(go(v)) : S.move2(go(v)))); let m: Float32Array | undefined;
   if (nrm) { const c0 = turnBack(A!), C: M3 = turnBack([cross(c0[1], c0[2]), cross(c0[2], c0[0]), cross(c0[0], c0[1])]), k = S.k; m = new Float32Array(n); for (let i = 0; i < n; i += 3) { const v = at3(C, mir([nrm[i], nrm[i + 1], nrm[i + 2]])), u = unit(S.round ? [v[0] / k, v[1], v[2] / k] : v); m[i] = u[0]; m[i + 1] = u[1]; m[i + 2] = u[2]; } }
   return { pos: p, nrm: m, line: out, flipped: flip };
 }
 /** Widens a piece until the body fits behind it, within reason, or narrows one that would hang loose. Changes `p`. */
-function settle(rig: Rig, r: Recipe, id: PartId, p: Float32Array, head?: [number, number]): { k: number; round: boolean; move: (v: V3) => V3 } {
+function settle(rig: Rig, r: Recipe, id: PartId, p: Float32Array, head?: [number, number]): { k: number; round: boolean; move: (v: V3) => V3; move2: (v: V3) => V3 } {
   const helm = id === 'helm', tube = helm ? 'head' as const : TUBE[id], M = solvePose(rig, planted(rig, POSES.stand)) as Record<string, M4>, bone = M[PARTS[id].bone + (PARTS[id].lr ? 'L' : '')], segs = tube ? [{ s: rig.seg[tube], m: null as M4 | null }] : (NEAR[id] ?? []).filter(([s]) => s !== 'torso').map(([s, b]) => ({ s: rig.seg[s], m: M[b] })), pad = padOf(r, id, 0) + (helm ? 2.5 : 3), NL = 16, NA = 32, jump = Math.max(1, Math.floor(p.length / 3 / 50000)) * 3, H = rig.headH;
-  const most = helm ? 1.45 : tube ? 1.4 : 1.12; let size = 1, off: V3 = [0, 0, 0]; const mid: V3 = [0, H * 0.5, 0], scale = (k: number) => { for (let i = 0; i < p.length; i += 3) { if (helm) for (let a = 0; a < 3; a++) p[i + a] = mid[a] + (p[i + a] - mid[a]) * k; else if (tube) { const s = segs[0].s, c = s.at(clamp(p[i + 1], s.y0, s.y1)); p[i] = c.cx + (p[i] - c.cx) * k; p[i + 2] = c.cz + (p[i + 2] - c.cz) * k; } else for (let a = 0; a < 3; a++) p[i + a] *= k; } size *= k; if (helm) off = off.map((v, a) => mid[a] + (v - mid[a]) * k) as V3; };
+  const most = helm ? 1.45 : tube && tube !== 'torso' ? 1.18 : 1.1; let size = 1, off: V3 = [0, 0, 0]; const mid: V3 = [0, H * 0.5, 0], scale = (k: number) => { for (let i = 0; i < p.length; i += 3) { if (helm) for (let a = 0; a < 3; a++) p[i + a] = mid[a] + (p[i + a] - mid[a]) * k; else if (tube) { const s = segs[0].s, c = s.at(clamp(p[i + 1], s.y0, s.y1)); p[i] = c.cx + (p[i] - c.cx) * k; p[i + 2] = c.cz + (p[i + 2] - c.cz) * k; } else for (let a = 0; a < 3; a++) p[i + a] *= k; } size *= k; if (helm) off = off.map((v, a) => mid[a] + (v - mid[a]) * k) as V3; };
   const shift = (d: V3) => { for (let i = 0; i < p.length; i++) p[i] += d[i % 3]; off = add(off, d); };
   // A mask covers only the face. It is placed by the face, not by the crown it does not have.
   let mask = false; if (helm) { const seen = new Uint8Array(36), c = rig.seg.head.at(H * 0.5); for (let i = 0; i < p.length; i += jump) if (p[i + 1] > H * 0.15 && p[i + 1] < H * 0.8 && Math.hypot(p[i] - c.cx, p[i + 2] - c.cz) > H * 0.2) seen[Math.floor(((Math.atan2(p[i] - c.cx, p[i + 2] - c.cz) / Math.PI + 1) / 2) * 35.99)] = 1; mask = seen.reduce((a, v) => a + v, 0) < 23; }
@@ -219,21 +220,23 @@ function settle(rig: Rig, r: Recipe, id: PartId, p: Float32Array, head?: [number
     if (head) { const k = clamp(H / Math.max(60, head[1] - head[0]), 0.85, 1.3); scale(k); shift([0, H / 2 - (mid[1] + ((head[0] + head[1]) / 2 - mid[1]) * k), 0]); }
     const gap: number[] = []; for (let i = 0; i < p.length; i += jump) if (p[i + 1] > H * 0.1 && p[i + 1] < H * 0.8 && Math.abs(p[i]) < H * 0.22) { const c = rig.seg.head.at(p[i + 1]), th = Math.atan2(p[i] - c.cx, p[i + 2] - c.cz); if (Math.abs(th) < 0.7) { const k = rig.seg.head.point(p[i + 1], th); gap.push(p[i + 2] - k[2]); } }
     if (gap.length > 20) { gap.sort((a, b) => a - b); shift([0, 0, clamp(9 - gap[Math.floor(gap.length * 0.12)], -80, 80)]); }
-    return { k: size, round: false, move: (v) => add(mul(v, size), off) };
+    return { k: size, round: false, move: (v) => add(mul(v, size), off), move2: (v) => v };
   }
   for (let turn = 0; turn < 12; turn++) {
     if (helm) { // the shell above the crown, spikes and crests aside, sits just over the padding
       const tops = new Map<number, number>(); for (let i = 0; i < p.length; i += jump) if (Math.hypot(p[i], p[i + 2]) < H * 0.24) { const k = Math.round(p[i] / 9) * 100 + Math.round(p[i + 2] / 9); if (!((tops.get(k) ?? -1e9) >= p[i + 1])) tops.set(k, p[i + 1]); }
       const l = [...tops.values()].sort((a, b) => a - b); if (l.length > 8) { const d = H + pad + 4 - l[Math.floor(l.length * 0.35)]; shift([0, clamp(d, -40, 60), 0]); }
     }
-    const gaps: number[] = [], front: number[] = [], rear: number[] = []; let R = 0;
+    const gaps: number[] = [], front: number[] = [], rear: number[] = [], ring: number[][] = [[], [], [], []]; let R = 0;
     for (const { s, m } of segs) {
       const far = new Float32Array(NL * NA).fill(NaN), skin = new Float32Array(NL * NA), y0 = helm ? H * 0.2 : s.y0, y1 = helm ? H * 0.86 : s.y1;
       for (let i = 0; i < p.length; i += jump) { let v: V3 = [p[i], p[i + 1], p[i + 2]]; if (m) v = back(m, app(bone, v)); if (v[1] < y0 || v[1] > y1) continue; const c = s.at(v[1]), x = v[0] - c.cx, z = v[2] - c.cz, th = Math.atan2(x, z), a = ((Math.round((th / (Math.PI * 2)) * NA) % NA) + NA) % NA, l = Math.min(NL - 1, Math.floor(((v[1] - y0) / (y1 - y0 + 1e-6)) * NL)), e = Math.hypot(x, z), o = l * NA + a; if (!(far[o] >= e)) { far[o] = e; const k = s.point(v[1], th); skin[o] = Math.hypot(k[0] - c.cx, k[2] - c.cz); } }
-      far.forEach((e, o) => { if (e > 0) { const d = e - skin[o] - pad, a = o % NA; gaps.push(d); R += e; if (a <= 4 || a >= NA - 4) front.push(d); if (Math.abs(a - NA / 2) <= 4) rear.push(d); } });
+      far.forEach((e, o) => { if (e > 0) { const d = e - skin[o] - pad, a = o % NA; if (d < -60) return; gaps.push(d); R += e; ring[a <= 4 || a >= NA - 4 ? 0 : Math.abs(a - NA / 2) <= 4 ? 1 : a > NA / 2 ? 2 : 3].push(d); if (a <= 4 || a >= NA - 4) front.push(d); if (Math.abs(a - NA / 2) <= 4) rear.push(d); } });
     }
     if (gaps.length < 10) break; const by = (l: number[], t: number) => l.sort((a, b) => a - b)[Math.floor(l.length * t)], mean = R / gaps.length, tight = by(gaps, helm ? 0.035 : 0.12), half = by(gaps, 0.5);
     if (helm && front.length > 6 && rear.length > 6) { const d = (by(rear, 0.2) - by(front, 0.2)) / 2; if (Math.abs(d) > 1.5 && Math.abs(off[2]) < 45) shift([0, 0, clamp(d, -15, 15)]); }
+    // Joints of a figure are often a little off, so a sleeve is first centred on the limb.
+    if (tube && !helm && tube !== 'torso' && turn < 5 && ring.every((l) => l.length > 5)) { const m = ring.map((l) => by(l, 0.5)), dx = clamp((m[2] - m[3]) / 2, -14, 14), dz = clamp((m[1] - m[0]) / 2, -14, 14); if (Math.hypot(dx, dz) > 1.5 && Math.hypot(off[0], off[2]) < 60) { shift([dx, 0, dz]); continue; } }
     if (tight < -0.8 && size < most) scale(Math.min(most / size, 1 + clamp(-tight / mean, 0.008, 0.1))); else if (tube && !helm && half > 45 && tight > 8 && size > 0.8) scale(1 - clamp(Math.min(half - 42, tight - 6) / mean, 0.008, 0.08)); else if (!helm || turn > 3) break;
   }
   if (id === 'boot') { // your own shoe has to go in, heel to toe
@@ -243,7 +246,7 @@ function settle(rig: Rig, r: Recipe, id: PartId, p: Float32Array, head?: [number
   }
   const front = id === 'chest' || id === 'back', wall = 3.5;
   if (tube && !helm) press(p, segs[0].s, null, null, id === 'belt' ? 7 : pad + wall - 3, id === 'belt' ? 4 : pad - 1.5, front ? { y: rig.torsoLen * 0.8, x: rig.joint.shoulder[0] * 0.55 } : undefined); else if (helm) press(p, rig.seg.head, null, null, pad + wall - 3, pad - 1.5, undefined, H * 0.06); else for (const q of segs) press(p, q.s, q.m, bone, pad + wall - 6, 4);
-  return { k: size, round: !!tube && !helm, move: (v) => add(mul(v, size), off) };
+  return { k: size, round: !!tube && !helm, move: (v) => add(mul(v, size), off), move2: (v) => add(v, off) };
 }
 /**
  * Bulges a piece softly wherever it would lie closer to the body than wall and padding need. The outline moves as a whole,
@@ -254,12 +257,12 @@ function press(p: Float32Array, s: Segment, m: M4 | null, bone: M4 | null, clear
   for (let i = 0; i < n; i++) { let v: V3 = [p[i * 3], p[i * 3 + 1], p[i * 3 + 2]]; if (m) v = back(m, app(bone!, v)); const past = v[1] < Y0 ? Y0 - v[1] : v[1] > Y1 ? v[1] - Y1 : 0; if (past > (m ? 0 : 160)) continue; if (arms && v[1] > arms.y && Math.abs(v[0]) > arms.x) continue; const y = clamp(v[1], Y0, Y1), c = s.at(y), x = v[0] - c.cx, z = v[2] - c.cz, e = Math.hypot(x, z); if (e < 1e-3) continue; const th = Math.atan2(x, z), k = s.point(y, th); skins[i] = Math.hypot(k[0] - c.cx, k[2] - c.cz); if (m && e > skins[i] + 90) continue; ok[i] = past > 4 ? 2 : 1; if (past > 4) skins[i] = past; loc[i * 3] = th; loc[i * 3 + 1] = y; loc[i * 3 + 2] = e; lo = Math.min(lo, y); hi = Math.max(hi, y); }
   if (hi - lo < 4) return; const cy = (y: number) => ((y - lo) / (hi - lo)) * (NL - 1), ca = (th: number) => ((th / (Math.PI * 2) + 1) % 1) * NA, far = new Float32Array(NL * NA).fill(-1e9);
   for (let i = 0; i < n; i++) if (ok[i] === 1) { const l = Math.round(cy(loc[i * 3 + 1])), a = Math.round(ca(loc[i * 3])) % NA, d = loc[i * 3 + 2] - skins[i]; far[l * NA + a] = Math.max(far[l * NA + a], d); }
-  const want = far.map((d) => (d > -1e8 ? Math.max(0, clear - d) : -1)); if (!want.some((v) => v > 0.3)) { if (!under) return; }
+  const deep = m ? -30 : -55, want = far.map((d) => (d > deep ? Math.max(0, clear - d) : -1)); // what lies deep inside the body is not a plate that covers it if (!want.some((v) => v > 0.3)) { if (!under) return; }
   const at = (g: Float32Array, l: number, a: number) => g[clamp(l, 0, NL - 1) * NA + ((a + NA) % NA)]; let g = Float32Array.from(want, (v) => Math.max(0, v)); // a cell without any surface asks for nothing
   g = g.map((_, i) => { const l = Math.floor(i / NA), a = i % NA; let b = 0; for (let x = -1; x <= 1; x++) for (let y = -1; y <= 1; y++) b = Math.max(b, at(g, l + x, a + y)); return b; });
   for (let t = 0; t < 5; t++) { g = g.map((_, i) => { const l = Math.floor(i / NA), a = i % NA; return at(g, l, a) * 0.4 + (at(g, l - 1, a) + at(g, l + 1, a) + at(g, l, a - 1) + at(g, l, a + 1)) * 0.15; }); if (t < 3) g = g.map((v, i) => Math.max(v, want[i])); }
   for (let i = 0; i < n; i++) if (ok[i]) {
-    const th = loc[i * 3], e = loc[i * 3 + 2], l = cy(loc[i * 3 + 1]), a = ca(th), l0 = Math.floor(l), a0 = Math.floor(a), u = l - l0, w = a - a0, out = (at(g, l0, a0) * (1 - w) + at(g, l0, a0 + 1) * w) * (1 - u) + (at(g, l0 + 1, a0) * (1 - w) + at(g, l0 + 1, a0 + 1) * w) * u, lim = skins[i] + under; let q = e + out; if (ok[i] === 2) q = e + out * (1 - skins[i] / 160); else if (q < lim) q = Math.max(skins[i] + 1.5, lim - 0.08 * (lim - q)); if (Math.abs(q - e) < 0.02) continue;
+    const th = loc[i * 3], e = loc[i * 3 + 2], l = cy(loc[i * 3 + 1]), a = ca(th), l0 = Math.floor(l), a0 = Math.floor(a), u = l - l0, w = a - a0, out = (at(g, l0, a0) * (1 - w) + at(g, l0, a0 + 1) * w) * (1 - u) + (at(g, l0 + 1, a0) * (1 - w) + at(g, l0 + 1, a0 + 1) * w) * u, lim = skins[i] + under; let q = e + out; if (ok[i] === 2) q = e + out * (1 - skins[i] / 160); else if (e - skins[i] < deep) continue; else if (q < lim) q = Math.max(skins[i] + 1.5, lim - 0.08 * (lim - q)); if (Math.abs(q - e) < 0.02) continue;
     let v: V3 = [p[i * 3], p[i * 3 + 1], p[i * 3 + 2]]; if (m) v = back(m, app(bone!, v)); const k = (q - e) / e, c = s.at(loc[i * 3 + 1]); v = [v[0] + (v[0] - c.cx) * k, v[1], v[2] + (v[2] - c.cz) * k]; if (m) v = back(bone!, app(m, v)); p[i * 3] = v[0]; p[i * 3 + 1] = v[1]; p[i * 3 + 2] = v[2];
   }
 }

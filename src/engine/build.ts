@@ -33,12 +33,14 @@ export interface Room { id: PartId; side: Slot; pos: Float32Array; idx: Uint32Ar
  */
 export function makeRoom(mf: MF, body: Body, r: Recipe, changed: PartId[], say: (t: string) => void): Room[] {
   const M = mf.Manifold, rig = rigFor(body), on = new Set(activeParts(r)), bin: Manifold[] = [], t = <T extends Manifold>(m: T) => { bin.push(m); return m; }, out: Room[] = [];
-  interface P { id: PartId; side: Slot; full: Manifold; thin: Manifold; start: number; dirty: boolean; cuts: Manifold[] }
+  /** `thin` is a light copy that all testing is done with, `tool` is everything that has to go. The detailed piece is cut once, at the end. */
+  interface P { id: PartId; side: Slot; thin: Manifold; tool: Manifold | null; start: number; cuts: Manifold[] }
   const all = new Map<string, P>(); let any = false;
+  const whole = (id: PartId, side: Slot): Manifold | null => { try { const m = toManifold(mf, buildPart(rig, r, id, 5, side === 'R' && !!cfg(r, id).fileR)).m; if (!m.isEmpty() && m.status() === 'NoError') return m; m.delete(); } catch { /* not closed, so it cannot be cut */ } return null; };
+  const loose = (n: Manifold): Manifold | null => { const parts = n.decompose().map(t), v = parts.map((q) => q.volume()), big = Math.max(0, ...v), keep = parts.filter((_, i) => v[i] > Math.max(250, big * 0.05)); return !keep.length ? null : keep.length > 1 ? t(M.union(keep)) : keep[0]; };
   for (const id of on) for (const side of (PARTS[id].lr ? ['L', 'R'] : ['C']) as Slot[]) {
     const c = cfg(r, id), f = side === 'R' ? (c.fileR ?? c.file) : c.file; if (side === 'R' && !c.fileR && c.file) continue; // a mirrored pair is cut once
-    let m: Manifold; try { m = toManifold(mf, buildPart(rig, r, id, 5, side === 'R' && !!c.fileR)).m; if (m.isEmpty() || m.status() !== 'NoError') continue; } catch { continue; }
-    all.set(id + side, { id, side, full: t(m), thin: t(m.simplify(0.7)), start: m.volume(), dirty: false, cuts: [] }); if (f?.from) any = true;
+    const m = whole(id, side); if (!m) continue; const thin = t(m.simplify(0.7)), start = thin.volume(); m.delete(); all.set(id + side, { id, side, thin, tool: null, start, cuts: [] }); if (f?.from) any = true;
   }
   if (!any) { for (const m of bin) m.delete(); return []; }
   const mine = (p: P) => { const c = cfg(r, p.id); return !!(p.side === 'R' ? c.fileR ?? c.file : c.file)?.from; }, flip = [-1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
@@ -49,13 +51,12 @@ export function makeRoom(mf: MF, body: Body, r: Recipe, changed: PartId[], say: 
   /** The plate with everything inside it, slice by slice. */
   const blocks = new Map<string, Manifold>(), block = (p: P): Manifold => { const k = p.id + p.side; let b = blocks.get(k); if (b) return b; const x = p.thin.boundingBox(), lo = x.min[1], hi = x.max[1], n = Math.max(1, Math.round((hi - lo) / 38)), hulls: Manifold[] = []; for (let i = 0; i < n; i++) { const slab = t(t(p.thin.trimByPlane([0, 1, 0], lo + ((hi - lo) * i) / n - 3)).trimByPlane([0, -1, 0], -(lo + ((hi - lo) * (i + 1)) / n + 3))); if (!slab.isEmpty()) hulls.push(t(slab.hull())); } b = hulls.length ? t(t(M.union(hulls)).simplify(1)) : p.thin; blocks.set(k, b); return b; };
   /** Frees every helper shape that is no longer in use. A suit in full detail does not fit in memory twice. */
-  const sweep = () => { const keep = new Set<Manifold>(blocks.values()); for (const p of all.values()) { keep.add(p.full); keep.add(p.thin); for (const c of p.cuts) keep.add(c); } for (let i = bin.length - 1; i >= 0; i--) if (!keep.has(bin[i])) { bin[i].delete(); bin.splice(i, 1); } };
+  const sweep = () => { const keep = new Set<Manifold>(blocks.values()); for (const p of all.values()) { keep.add(p.thin); if (p.tool) keep.add(p.tool); for (const c of p.cuts) keep.add(c); } for (let i = bin.length - 1; i >= 0; i--) if (!keep.has(bin[i])) { bin[i].delete(); bin.splice(i, 1); } };
   const flush = () => { // all cuts of a plate at once, then only what still hangs together
     for (const p of all.values()) {
-      if (!p.cuts.length) continue; const list = p.cuts; p.cuts = []; if (!mine(p)) continue; let c = t(M.union(list)), n = t(p.full.subtract(c)); if (n.isEmpty()) continue;
-      const parts = n.decompose().map(t), v = parts.map((q) => q.volume()), big = Math.max(0, ...v), keep = parts.filter((_, i) => v[i] > Math.max(250, big * 0.05)); if (!keep.length) continue; n = keep.length > 1 ? t(M.union(keep)) : keep[0];
-      if (n.volume() < p.start * 0.5) continue; // rather a stiff plate than half a plate
-      if (n.volume() < p.full.volume() - 40) { p.full = n; p.thin = t(n.simplify(0.7)); p.dirty = true; blocks.delete(p.id + p.side); }
+      if (!p.cuts.length) continue; const list = p.cuts; p.cuts = []; if (!mine(p)) continue;
+      const c = t(M.union(list)), n = loose(t(p.thin.subtract(c))); if (!n) continue; const v = n.volume(); if (v < p.start * 0.5 || v > p.thin.volume() - 40) continue; // rather a stiff plate than half a plate
+      p.thin = n; p.tool = p.tool ? t(t(p.tool.add(c)).simplify(0.2)) : c; blocks.delete(p.id + p.side);
     }
     sweep();
   };
@@ -89,7 +90,11 @@ export function makeRoom(mf: MF, body: Body, r: Recipe, changed: PartId[], say: 
       if (hits.length) { a.cuts.push(home(swollen(t(t(M.union(hits)).simplify(0.5)), 1.2), g.cut, side)); flush(); } else sweep();
     }
   }
-  for (const p of all.values()) if (p.dirty) { const g = t(p.full.simplify(0.02)).getMesh(), pos = new Float32Array((g.vertProperties.length / g.numProp) * 3); for (let i = 0; i < pos.length / 3; i++) for (let k = 0; k < 3; k++) pos[i * 3 + k] = g.vertProperties[i * g.numProp + k]; out.push({ id: p.id, side: p.side, pos, idx: g.triVerts.slice(), lost: 1 - p.full.volume() / p.start }); }
+  say('Cutting the detailed pieces');
+  for (const p of all.values()) {
+    if (!p.tool) continue; const full = whole(p.id, p.side); if (!full) continue; t(full); const n = loose(t(full.subtract(p.tool))); if (n) { const g = t(n.simplify(0.02)).getMesh(), pos = new Float32Array((g.vertProperties.length / g.numProp) * 3); for (let i = 0; i < pos.length / 3; i++) for (let k = 0; k < 3; k++) pos[i * 3 + k] = g.vertProperties[i * g.numProp + k]; out.push({ id: p.id, side: p.side, pos, idx: g.triVerts.slice(), lost: Math.max(0, 1 - n.volume() / full.volume()) }); }
+    p.tool = null; sweep();
+  }
   for (const m of bin) m.delete(); return out;
 }
 

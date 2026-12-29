@@ -186,7 +186,7 @@ function Original({ id, f, right }: { id: PartId; f: FileRef; right: boolean }) 
     <div className="turns"><span>Turn it</span>{(['x', 'y', 'z'] as const).map((a) => <button key={a} className="btn small" onClick={() => set({ rot: turnBy(d.rot, a) })}><Icon n="turn" s={18} />{{ x: 'Forward', y: 'Around', z: 'Sideways' }[a]}</button>)}</div>
     <h3>For the print</h3>
     <Rule label="Room inside" min={0} max={40} value={Math.max(0, Math.round(pad + d.room))} show={`${Math.max(0, Math.round(pad + d.room))} mm`} onChange={(v) => set({ room: v - pad })} note="Between you and the plate, for padding and clothes." />
-    <Rule label="Wall" min={3} max={14} value={d.wall} show={`${d.wall} mm`} onChange={(wall) => set({ wall })} />{id === 'helm' && <Eyes d={d} set={set} />}
+    <Rule label="Wall" min={3} max={14} value={d.wall} show={`${d.wall} mm`} onChange={(wall) => set({ wall })} /><Rule label="Relief from the pictures" min={0} max={200} step={5} major={50} value={Math.round((d.relief ?? 0.85) * 100)} show={`${Math.round((d.relief ?? 0.85) * 100)}%`} onChange={(v) => set({ relief: v / 100 })} note="Scratches, seams and hammer marks that are only painted on the model become real height in the print." />{id === 'helm' && <Eyes d={d} set={set} />}
     {TUBE[id] && id !== 'chest' && id !== 'back' && <><Check on={!!d.halves} onChange={(v) => halve(id, right ? 'fileR' : 'file', v)}>Cut it into a front and a back half</Check><p className="note">{id === 'helm' ? 'For a helmet that closes under your chin.' : 'For a piece that is too narrow at the end for your hand or foot.'} Hold the halves with magnets or straps, not glue.</p></>}
   </>;
 }

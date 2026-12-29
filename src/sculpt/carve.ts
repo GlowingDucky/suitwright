@@ -1,6 +1,6 @@
 import { create } from 'zustand';
 import { rigFor } from '../engine/body';
-import { ask, crew } from '../engine/client';
+import { ask, crew, renew } from '../engine/client';
 import { autoPlace, bodyKey, getRaw, prepare, type Raw, TURNS } from '../engine/import';
 import { bounds } from '../engine/patch';
 import type { Body } from '../engine/measures';
@@ -64,31 +64,33 @@ let halt = false; export const stopMaking = () => { halt = true; };
 export async function makeShapes() {
   if (useMaking.getState().of) return; halt = false; const app = useApp.getState(), body = app.body(), rig = rigFor(body), key = bodyKey(rig), draft = app.draftId, list = toMake(app.recipe, body), bad: string[] = [], small = Math.min(screen.width, screen.height) < 700;
   // Each piece stands on its own, so a computer with cores to spare makes a few at once.
-  const cores = navigator.hardwareConcurrency || 2, team = crew(small ? 1 : Math.min(3, Math.max(1, Math.floor(cores / 3)), Math.max(1, list.length))), queue = [...list]; let done = 0; const busy = new Set<string>(), tell = () => useMaking.setState({ at: Math.min(list.length, done + 1), of: list.length, what: [...busy].join(' and '), error: '' });
-  const lane = async (k: number) => {
-    const has = new Set<string>();
+  const cores = navigator.hardwareConcurrency || 2, lanes = small ? 1 : Math.min(3, Math.max(1, Math.floor(cores / 3)), Math.max(1, list.length)), all = checkList(app.recipe).length, tris = small ? 1.6e5 : all > 14 ? 2.4e5 : all > 6 ? 3.4e5 : 5e5, queue = [...list]; let done = 0; const busy = new Set<string>(), tell = () => useMaking.setState({ at: Math.min(list.length, done + 1), of: list.length, what: [...busy].join(' and '), error: '' });
+  const lane = async () => {
+    let team = crew(1), has = new Set<string>(), made = 0; // a fresh worker every few pieces: the geometry engine never gives memory back
+    try {
     for (let q = queue.shift(); q; q = queue.shift()) {
-      if (halt || useApp.getState().draftId !== draft) break; const { id, slot, f } = q, what = PARTS[id].label + (cfg(app.recipe, id).fileR ? (slot === 'fileR' ? ', right' : ', left') : ''), from = f.from!; busy.add(what); tell();
+      if (halt || useApp.getState().draftId !== draft) break; const { id, slot, f } = q, what = PARTS[id].label + (cfg(app.recipe, id).fileR ? (slot === 'fileR' ? ', right' : ', left') : ''), from = f.from!; busy.add(what); tell(); if (made++ && made % 4 === 0) { team.close(); team = crew(1); has = new Set(); }
       try {
         const r = useApp.getState().recipe, sk = skinOf(f)!, w = worn(rig, r, sk), t = moved(w, from), pos = new Float32Array(w.pos.length), nrm = new Float32Array(w.pos.length); for (let i = 0; i < pos.length; i += 3) { pos.set(t.p([w.pos[i], w.pos[i + 1], w.pos[i + 2]]), i); nrm.set(t.n([w.nrm![i], w.nrm![i + 1], w.nrm![i + 2]]), i); }
-        for (const g of sk.groups) if (!has.has(g.mat)) { has.add(g.mat); const d = await reliefOf(g.mat, small ? 512 : 1024); if (d) await team.ask(k, { t: 'relief', id: g.mat, n: d.width, d: d.data }); }
-        const got = (await team.ask(k, { t: 'print', body, recipe: r, id, pos, line: w.line.map(t.p), how: { room: from.room, wall: from.wall, eyes: from.eyes }, name: from.name, as: name32(JSON.stringify([from, key, r.pad, id])), most: small ? 4e6 : 9e6, look: { nrm, uv: sk.uv, groups: sk.groups, tris: small ? 2.2e5 : 5e5, depth: from.relief ?? 0.85 } }))[0];
+        for (const g of sk.groups) if (!has.has(g.mat)) { has.add(g.mat); const d = await reliefOf(g.mat, small ? 512 : 1024); if (d) await team.ask(0, { t: 'relief', id: g.mat, n: d.width, d: d.data }); }
+        const got = (await team.ask(0, { t: 'print', body, recipe: r, id, pos, line: w.line.map(t.p), how: { room: from.room, wall: from.wall, eyes: from.eyes }, name: from.name, as: name32(JSON.stringify([from, key, r.pad, id])), most: small ? 4e6 : 9e6, look: { nrm, uv: sk.uv, groups: sk.groups, tris, depth: from.relief ?? 0.85 } }))[0];
         if (!got || !('worn' in got)) throw new Error('empty');
         keepRaw(got.worn.raw); const now = useApp.getState(); if (now.draftId !== draft) break; const c = cfg(now.recipe, id)[slot], eyes = from.eyes ?? got.worn.eyes;
         if (JSON.stringify(c?.from) === JSON.stringify(from)) { if (!unmade(f)) forgetFile(f.id); fresh.add(id); now.part(id, { [slot]: { ...f, id: got.worn.raw.id, rot: 0, unit: 1, size: 1, pos: got.worn.pos, flip: false, madeFor: Math.round(body.m.height), from: { ...from, ...(eyes ? { eyes } : {}), body: key, ...(got.worn.report.narrow && from.halves === undefined ? { halves: true } : {}) } } }, 'shapes'); } // else changed in the meantime, made again next time
       } catch { bad.push(what); }
       busy.delete(what); done++; tell();
     }
+    } finally { team.close(); }
   };
-  const fresh = new Set<PartId>(); try { await Promise.all(Array.from({ length: team.lanes }, (_, k) => lane(k))); } finally { team.close(); }
+  const fresh = new Set<PartId>(); await Promise.all(Array.from({ length: lanes }, lane));
   // With every piece known, make room to move, and open what you could not get into.
   if (!halt && useApp.getState().draftId === draft && list.length) try {
-    const n = list.length; useMaking.setState({ at: n, of: n, what: 'Making room to move' }); const now = useApp.getState(), got = await ask({ t: 'room', body, recipe: now.recipe, fresh: [...fresh] }, (q) => { if ('say' in q) useMaking.setState({ what: `Making room: ${q.say.toLowerCase()}` }); }).done, room = got.find((q) => 'room' in q);
+    const n = list.length; useMaking.setState({ at: n, of: n, what: 'Making room to move' }); renew(); const now = useApp.getState(), got = await ask({ t: 'room', body, recipe: now.recipe, fresh: [...fresh] }, (q) => { if ('say' in q) useMaking.setState({ what: `Making room: ${q.say.toLowerCase()}` }); }).done, room = got.find((q) => 'room' in q);
     if (room && 'room' in room && useApp.getState().draftId === draft) for (const q of room.room) {
       const slot = slotFor(useApp.getState().recipe, q.id, q.side), f = cfg(useApp.getState().recipe, q.id)[slot]; if (!f?.from) continue; const raw = prepare(name32(`${f.id}room${q.lost.toFixed(5)}`), f.name, q.pos, q.idx), b = bounds(q.pos), p = bounds(plainPlate(rig, useApp.getState().recipe, q.id).pos); keepRaw(raw); forgetFile(f.id);
       useApp.getState().part(q.id, { [slot]: { ...f, id: raw.id, pos: b.lo.map((v, k) => (v + b.hi[k]) / 2 - (p.lo[k] + p.hi[k]) / 2) as FileRef['pos'], from: { ...f.from, lost: Math.round(q.lost * 100) } } }, 'shapes');
     }
-    useMaking.setState({ what: 'Checking that you can get in' }); const r = useApp.getState().recipe, seen = checkList(r).filter((q) => !['chest', 'back'].includes(q.id));
+    renew(); useMaking.setState({ what: 'Checking that you can get in' }); const r = useApp.getState().recipe, seen = checkList(r).filter((q) => !['chest', 'back'].includes(q.id));
     for (const q of await ask({ t: 'check', body, recipe: r, list: seen }).done) if ('check' in q && q.check.on.how === 'halves' && useApp.getState().draftId === draft) { const slot = slotFor(useApp.getState().recipe, q.check.id, q.check.side), f = cfg(useApp.getState().recipe, q.check.id)[slot]; if (f?.from && f.from.halves === undefined) useApp.getState().part(q.check.id, { [slot]: { ...f, from: { ...f.from, halves: true } } }, 'shapes'); }
   } catch (e) { console.warn(e); bad.push('Making room to move'); }
   useMaking.setState({ at: 0, of: 0, what: '', error: bad.length ? `No print shape could be made for: ${bad.join('; ')}.` : '' });

@@ -22,9 +22,10 @@ Armour files on the internet are finished meshes, sized to whoever made them. Sc
 | **Straps** | Real-size webbing slots and strap lengths cut to your body |
 | **Cut** | Splits plates for your printer, adds bow-tie keys, pins, magnets or bolts, engraves a code inside every piece |
 | **Move** | Bends joints until plates collide, says what you cannot do, and trims the plates in the way. Ten animated moves show the suit, and each is checked against your plates. Clips save as an upright video |
+| **Check** | For pieces from files: can you get in, move, see and breathe, how thick are the walls, where does foam go, what does it weigh |
 | **Print** | Weight, time and cost per piece, who prints what, progress, date planning, shopping list |
 | **Print shops** | Quotes from real weights. Assign plates to a shop and they are cut again for its bed |
-| **Build kit** | One STL per piece, a coloured 3MF, the joints, a parts list and a printable build guide |
+| **Build kit** | One STL per piece, a coloured 3MF with walls and infill per piece (read by PrusaSlicer), the joints, a parts list and a build guide with a connection plan |
 
 ## Make your own
 
@@ -47,9 +48,22 @@ It is told to design something new. A picture of a known character only gives mo
 
 No generator connected? The same screen saves the cropped pictures, you sculpt them on the generator's own site and bring the file back. "Try the example" shows step 4 with three sculpts of our own.
 
-**From a whole character.** Drop a rigged GLB, the kind games and animators use, on the same page as your other files. Suitwright reads the bone names (Mixamo, Unreal, Maya, 3ds Max, Rigify and lookalikes), stands the figure up straight and sorts every bit of surface into helmet, chest, arms and legs. Spikes and rivets go with the plate they sit on. You click away skin, cloth and weapons. What remains goes on your body as it is: the original triangles with all their pictures (colour, relief, metal, roughness, glow). The whole figure gets one scale, limbs follow the length of yours, and a helmet only grows when your head does not fit. Size, place and turn act at once.
+**From a sheet with a whole character.** A turnaround with several figures is recognised and split into its views. You say which side each one shows, a generator turns them into one model, and that model goes through the same door as a file.
 
-For the printer each piece needs a closed shape. **Make the print shapes** fills it towards the limb, hollows it and gives it a wall, left and right on their own. A helmet that closes under the chin is cut into a front and a back half. The screen keeps showing the original; the Cut page shows what will be printed. The joint test on the Move page waits for these shapes. A figure without a skeleton works too if it stands straight, but its joints are a guess.
+**From a whole character.** Drop the zip from a model site as it is, or a GLB, glTF, FBX, DAE or OBJ with its pictures. Suitwright matches loose pictures to materials by name, turns relief pictures the right way up, reads the bone names (Mixamo, Unreal, Maya, 3ds Max, Rigify and lookalikes), stands the figure up straight and sorts every bit of surface into helmet, chest, arms and legs. Skins that run over a joint are cut there in a clean line. Without a skeleton the joints are found from the outline, which needs a figure that stands straight. Blender files have to be exported as .glb first.
+
+You click away skin, cloth and weapons: a piece, a material, one loose part, everything that looks like it, or a whole colour. What remains goes on your body as it is, with all its pictures. The whole figure gets one scale, limbs follow the length of yours, boots grow over your own shoes, and a piece bulges softly where you are wider than the character.
+
+### From a character to a costume
+
+**Make the print shapes** does the engineering. The screen keeps showing the original, the Cut page shows what will be printed.
+
+1. **Shape.** Each piece is filled towards the limb and closed. Then the mesh is refined, laid back on the original surface so edges are sharp again, and the relief pictures are turned into real height.
+2. **Body.** The body with padding is taken out, and whatever is thicker than the wall is hollowed. A helmet you could not see out of gets eye openings.
+3. **Room to move.** Plates that would cross are trimmed where you see it least. Then elbows, knees, hips, shoulders and neck are bent as far as daily life needs, and what collides is cut away. A piece never loses more than half.
+4. **Getting in.** The narrowest ring of every closed piece is held against your hand, foot or head. What is too narrow is cut into a front and a back half with magnets in the seam.
+5. **Holding on.** Bridges for 25 and 40 mm webbing are printed inside, where each piece hangs or closes. The build guide lists what connects to what.
+6. **Check.** Rays through the finished shapes measure walls, gaps, sight and air. The page says what has to change before you print.
 
 Use pictures you made or may use. A design by someone else stays theirs, also as a sculpt. Sharing a suit never shares the file.
 
@@ -123,7 +137,9 @@ Only recipes, names and the maker's height are stored. Proportions are added whe
 
 - **AI designs differ in quality.** The files are always closed and in range, but taste is another matter. Eyes and vents can end up in odd places, so look at the helmet before you print, and use the change box.
 - **The sculpt route was built without a real sculpt.** The connection to fal.ai follows its documentation and is tested against a stand-in. Carving is tested on sculpts we computed ourselves: helmets, shoulders, arms, chests, shins and knees with spikes, relief and holes in the mesh. Expect surprises with the first real ones, and look at the inside before you print.
-- Whole characters were tested on a rigged figure of our own in several poses and naming styles. Game figures carry fine scratches, seams and even bolts as pictures of relief. Those show on screen and not in the print. The browser builds print shapes from cells of roughly 1.1 to 1.7 mm on a computer and 1.1 to 2.2 mm on a phone, small to large pieces, so smaller details are lost.
+- Whole characters were tested on figures of our own and on several downloaded game characters, with and without a skeleton. Print shapes are built from cells of roughly 1.1 to 1.7 mm on a computer and up to 2.2 mm on a phone, then refined to about 1 mm. Relief narrower than that is lost. Heights from pictures are an estimate: the slider for relief makes them stronger or weaker.
+- A full suit in full detail takes minutes to calculate and a lot of memory. Use a computer for that, a phone for looking and planning.
+- The strength advice is a rule of thumb per piece, not a calculation. The movement check bends stiff plates and knows no elastic. Sight and air are measured from where eyes and mouth usually are.
 - Generators guess what no picture shows. Straps, chain mail, fur, leather and lights are better bought or sewn than sculpted.
 - **Not proven on a printer yet.** The files are checked for being closed, in one piece and within the bed, and the joints are there, but nobody has printed a suit. Print one forearm and one joint first.
 - Bringing files was tested on our own armour, turned and rescaled, not on files from many different modellers. A file with holes is flagged and has to be repaired first. Domes, such as shoulders and knees, are cut but get no joints. Very thick or very ornate insides fit less closely.
