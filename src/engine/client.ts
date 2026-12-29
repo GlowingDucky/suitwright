@@ -8,18 +8,19 @@ let w: Worker | null = null, seq = 0;
 /** Files the worker already has a copy of. */
 const sent = new Set<string>();
 const open = new Map<number, { on?: (r: Res) => void; ok: (r: Res[]) => void; no: (e: Error) => void; got: Res[] }>();
-function worker() {
-  if (!w) {
-    w = new EngineWorker();
-    w.postMessage({ n: 0, q: { t: 'init', wasm: wasm.startsWith('data:') ? wasm : new URL(wasm, document.baseURI).href } });
-    w.onmessage = (e: MessageEvent<Res>) => {
-      const r = e.data, o = open.get(r.n);
-      if (!o) return;
-      if ('error' in r) { open.delete(r.n); o.no(new Error(r.error)); } else if ('done' in r) { open.delete(r.n); o.ok(o.got); } else { o.got.push(r); o.on?.(r); }
-    };
-    w.onerror = (e) => { for (const o of open.values()) o.no(new Error(e.message || 'The geometry engine stopped.')); open.clear(); sent.clear(); w = null; };
-  }
-  return w;
+function start(onfail: () => void) {
+  const k = new EngineWorker(); k.postMessage({ n: 0, q: { t: 'init', wasm: wasm.startsWith('data:') ? wasm : new URL(wasm, document.baseURI).href } });
+  k.onmessage = (e: MessageEvent<Res>) => {
+    const r = e.data, o = open.get(r.n); if (!o) return;
+    if ('error' in r) { open.delete(r.n); o.no(new Error(r.error)); } else if ('done' in r) { open.delete(r.n); o.ok(o.got); } else { o.got.push(r); o.on?.(r); }
+  };
+  k.onerror = (e) => { for (const o of open.values()) o.no(new Error(e.message || 'The geometry engine stopped.')); open.clear(); onfail(); }; return k;
+}
+const worker = () => (w ??= start(() => { sent.clear(); w = null; }));
+/** Extra workers for the heavy, independent job of making print shapes. They are closed afterwards, because each holds a lot of memory. */
+export function crew(n: number): { lanes: number; ask: (lane: number, q: Req) => Promise<Res[]>; close: () => void } {
+  const l = Array.from({ length: n }, () => start(() => undefined));
+  return { lanes: n, ask: (lane, q) => { const id = ++seq; return new Promise<Res[]>((ok, no) => { open.set(id, { ok, no, got: [] }); l[lane].postMessage({ n: id, q }); }); }, close: () => l.forEach((k) => k.terminate()) };
 }
 /** Welds and measures a file in the background. */
 export async function makeExample(kind: Extract<Req, { t: 'example' }>['kind']): Promise<Raw> { const r = (await ask({ t: 'example', kind }).done)[0]; if (!r || !('raw' in r)) throw new Error('The example could not be made.'); return r.raw; }

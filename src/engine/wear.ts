@@ -4,6 +4,7 @@ import { prepare, type Raw, TURNS } from './import';
 import { plainPlate } from './parts';
 import type { FileRef, PartId, Recipe } from './recipe';
 import type { MF } from './solid';
+import { look } from './build';
 import type { Solid } from './patch';
 import { clamp, type V3 } from './vec';
 
@@ -159,9 +160,9 @@ function deep(mf: MF, p: Float32Array, idx: Uint32Array, wall: number): Manifold
   return any ? surface(mf, F, blur(f, dim), wall, h * 1.4) : null;
 }
 
-export interface Worn { raw: Raw; /** Nudge that puts the result exactly where it was carved, and the size it was carved at. */ pos: V3; size: number; report: { rebuilt: boolean; pierced: number; /** The body shows through where the piece should cover it. */ pokes: boolean; /** Closes around the neck: it only goes on when it opens. */ narrow: boolean; crumbs: number; grams: number } }
+export interface Worn { raw: Raw; /** Eye openings that were added because the wearer could not see out. */ eyes?: NonNullable<FileRef['from']>['eyes']; /** Nudge that puts the result exactly where it was carved, and the size it was carved at. */ pos: V3; size: number; report: { rebuilt: boolean; pierced: number; /** The body shows through where the piece should cover it. */ pokes: boolean; /** Closes around the neck: it only goes on when it opens. */ narrow: boolean; crumbs: number; grams: number } }
 /** Takes the body out of a sculpt, and whatever is thicker than a wall needs to be. With `grow` it may get larger until the body no longer pokes through. */
-export function wearable(mf: MF, rig: Rig, r: Recipe, id: PartId, raw: Raw, seat0: Seat, o: { room: number; wall: number; grow?: boolean; /** Covers only some sides on purpose, so skin beside it is not a mistake. */ open?: boolean; eyes?: NonNullable<FileRef['from']>['eyes'] }, name: string, newId: string): Worn {
+export function wearable(mf: MF, rig: Rig, r: Recipe, id: PartId, raw: Raw, seat0: Seat, o: { room: number; wall: number; grow?: boolean; /** Covers only some sides on purpose, so skin beside it is not a mistake. */ open?: boolean; eyes?: NonNullable<FileRef['from']>['eyes']; /** Triangles that say less than this many mm are joined at the end. */ tidy?: number }, name: string, newId: string): Worn {
   const plate = plainPlate(rig, r, id), idx = raw.idx.slice(), pad = padOf(r, id, o.room), old: Manifold[] = [], t = <T extends Manifold>(m: T) => { old.push(m); return m; };
   if (seat0.flip) for (let i = 0; i < idx.length; i += 3) { const q = idx[i + 1]; idx[i + 1] = idx[i + 2]; idx[i + 2] = q; }
   let seat = seat0, p = seated(raw, seat, plate), S: Manifold | null = null, rebuilt = false, pierced = 0, core!: Manifold;
@@ -185,13 +186,13 @@ export function wearable(mf: MF, rig: Rig, r: Recipe, id: PartId, raw: Raw, seat
     const layer = t(t(t(more.intersect(band)).intersect(wide)).subtract(core)), skin = t(layer.asOriginal()); if (skin.volume() > 1) { mend = skin.originalID(); cut = t(cut.add(skin)); }
   }
   if (pit) { t(pit); const holes = pit.decompose(); for (const q of holes) { t(q); const touch = t(q.intersect(core)); if (touch.volume() > Math.min(400, q.volume() * 0.02)) cut = t(cut.subtract(q)); } } // a pocket that does not reach the inside stays solid, or it would trap support
-  if (id === 'helm' && o.eyes) cut = t(cut.subtract(t(eyeHoles(mf, rig, plate, o.eyes))));
+  let eyes = o.eyes; if (id === 'helm' && o.open && !eyes && look(cut, rig).ahead < 0.25) eyes = { two: true, y: 0, h: 20, w: 46 }; if (id === 'helm' && eyes) cut = t(cut.subtract(t(eyeHoles(mf, rig, plate, eyes))));
   const parts = cut.decompose().map(t), vol = parts.map((m) => m.volume()), total = vol.reduce((a, v) => a + v, 0); if (!(total > 500)) throw new Error('Nothing is left of this piece at this size. Make it larger.');
-  const most = Math.max(...vol), keep = parts.filter((_, i) => vol[i] > most * 0.02 && vol[i] > 60), out = keep.length > 1 ? t(mf.Manifold.union(keep)) : keep[0], g = out.getMesh(), tri = plainPos(g);
+  const most = Math.max(...vol), keep = parts.filter((_, i) => vol[i] > most * 0.02 && vol[i] > 60), whole = keep.length > 1 ? t(mf.Manifold.union(keep)) : keep[0], out = o.tidy ? t(whole.simplify(o.tidy)) : whole, g = out.getMesh(), tri = plainPos(g);
   const rgb = raw.rgb ? tint(p, raw.rgb, tri, mend < 0 ? undefined : pointsOf(g, mend)) : undefined, nr = prepare(newId, name, tri, g.triVerts, rgb), c = mid(boxOf(tri)), m0 = mid(boxOf(plate.pos));
   let narrow = false; if (id === 'helm' && o.open) { const bx = out.boundingBox(), way = t(bodyCore(mf, rig, id, padOf(r, id, 0) * 0.4, { lo: [...bx.min] as V3, hi: [...bx.max] as V3 })); narrow = t(out.intersect(way)).volume() > 1500; }
   for (const m of old) m.delete();
-  return { raw: nr, pos: c.map((v, k) => v - m0[k]) as V3, size: seat.size, report: { rebuilt, pierced, pokes: pierced > (TUBE[id] ? 0.02 : 0.08), narrow, crumbs: parts.length - keep.length, grams: Math.round(total * 1.24e-3) } };
+  return { raw: nr, ...(eyes && !o.eyes ? { eyes } : {}), pos: c.map((v, k) => v - m0[k]) as V3, size: seat.size, report: { rebuilt, pierced, pokes: pierced > (TUBE[id] ? 0.02 : 0.08), narrow, crumbs: parts.length - keep.length, grams: Math.round(total * 1.24e-3) } };
 }
 /** Points of the triangles that came from one of the solids that went into a mesh. */
 function pointsOf(g: { triVerts: Uint32Array; vertProperties: Float32Array; numProp: number; runIndex?: Uint32Array; runOriginalID?: Uint32Array }, id: number): Uint8Array {

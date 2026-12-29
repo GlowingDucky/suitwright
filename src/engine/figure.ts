@@ -269,7 +269,7 @@ const NONE = 9e9;
  * Fills everything between a surface and a line inside it. Works for open skins, doubled layers and shells that cross each
  * other, because only "is there surface further out" counts. The outside follows the triangles to a fraction of the grid.
  */
-export function fillTo(p: Float32Array, rgb: Uint8Array | undefined, line: V3[], most: number): { pos: Float32Array; idx: Uint32Array; rgb?: Uint8Array } {
+export function fillTo(p: Float32Array, rgb: Uint8Array | undefined, line: V3[], most: number): { pos: Float32Array; idx: Uint32Array; rgb?: Uint8Array; cell: number } {
   const lo: V3 = [1e9, 1e9, 1e9], hi: V3 = [-1e9, -1e9, -1e9]; for (let i = 0; i < p.length; i++) { const k = i % 3; if (p[i] < lo[k]) lo[k] = p[i]; if (p[i] > hi[k]) hi[k] = p[i]; }
   const on = (v: V3): V3 => { let b = line[0], d = 1e18; for (let i = 0; i < line.length - 1; i++) { const a = line[i], t = clamp(seg(v, a, line[i + 1]), 0, 1), q = add(a, mul(sub(line[i + 1], a), t)), e = sub(v, q), l = dot(e, e); if (l < d) { d = l; b = q; } } return b; };
   const step = Math.max(1, Math.floor(p.length / 9000)) * 3; for (let i = 0; i < p.length; i += step) { const q = on([p[i], p[i + 1], p[i + 2]]); for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], q[k]); hi[k] = Math.max(hi[k], q[k]); } }
@@ -307,7 +307,7 @@ export function fillTo(p: Float32Array, rgb: Uint8Array | undefined, line: V3[],
     if (B[j] || S[i] > 205) F[i] = -Math.max(Math.abs(d), 0.5 * h); else if (S[i] < 42) F[i] = Math.max(Math.abs(d), 0.35 * h); // far from the filled edge a stray face has no say
   }
   for (let i = 0; i < N; i++) if (F[i] === NONE) F[i] = 1.6 * h;
-  return nets(F, D, o, h, C, flag);
+  return { ...nets(F, D, o, h, C, flag), cell: h };
 }
 /** Skin of a field of distances, one point per cell that the surface passes through. */
 function nets(F: Float32Array, D: number[], o: number[], h: number, C?: Uint8Array, flag?: Uint8Array): { pos: Float32Array; idx: Uint32Array; rgb?: Uint8Array } {
@@ -337,8 +337,8 @@ function nets(F: Float32Array, D: number[], o: number[], h: number, C?: Uint8Arr
 }
 
 /** One fitted piece as a solid that can be hollowed, around its own middle, and where that middle is. */
-export function solidPiece(p: Float32Array, line: V3[], id: string, name: string, most = 6e6): { raw: Raw; middle: V3 } {
+export function solidPiece(p: Float32Array, line: V3[], id: string, name: string, most = 6e6): { raw: Raw; middle: V3; /** Size of the cells it was made from, mm. */ cell: number } {
   const s = fillTo(p, undefined, line, most); if (s.idx.length < 300) throw new Error('There is too little surface here to make a piece of.');
   const lo: V3 = [1e9, 1e9, 1e9], hi: V3 = [-1e9, -1e9, -1e9]; for (let i = 0; i < s.pos.length; i++) { const k = i % 3; lo[k] = Math.min(lo[k], s.pos[i]); hi[k] = Math.max(hi[k], s.pos[i]); }
-  return { raw: prepare(id, name, s.pos, s.idx, s.rgb), middle: lo.map((v, k) => (v + hi[k]) / 2) as V3 };
+  return { raw: prepare(id, name, s.pos, s.idx, s.rgb), middle: lo.map((v, k) => (v + hi[k]) / 2) as V3, cell: s.cell };
 }

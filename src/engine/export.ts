@@ -19,7 +19,7 @@ export function stl(pos: Float32Array, idx: ArrayLike<number>, name = 'Suitwrigh
 }
 
 const esc = (s: string) => s.replace(/[&<>"']/g, (c) => `&#${c.charCodeAt(0)};`);
-export interface Item { name: string; pos: Float32Array; idx: ArrayLike<number>; zone: ArrayLike<number> }
+export interface Item { name: string; pos: Float32Array; idx: ArrayLike<number>; zone: ArrayLike<number>; /** Walls and infill for this piece alone. */ set?: { walls: number; infill: number } }
 
 /** One 3MF with every piece as a named object in the suit's colours, spread out so nothing overlaps. */
 export function threeMf(items: Item[], colors: string[], title: string): Uint8Array {
@@ -38,7 +38,10 @@ export function threeMf(items: Item[], colors: string[], title: string): Uint8Ar
     x += sx + 15; row = Math.max(row, sy);
   });
   out.push(`</resources><build>${build.join('')}</build></model>`);
+  // PrusaSlicer reads settings per object from this part. Other slicers ignore it.
+  const own: Record<string, Uint8Array> = items.some((i) => i.set) ? { 'Metadata/Slic3r_PE_model.config': strToU8(`<?xml version="1.0" encoding="UTF-8"?>\n<config>\n${items.map((it, k) => ` <object id="${k + 2}" instances_count="1">\n  <metadata type="object" key="name" value="${esc(it.name)}"/>\n${it.set ? `  <metadata type="object" key="perimeters" value="${it.set.walls}"/>\n  <metadata type="object" key="fill_density" value="${Math.round(it.set.infill * 100)}%"/>\n` : ''}  <volume firstid="0" lastid="${it.idx.length / 3 - 1}">\n   <metadata type="volume" key="name" value="${esc(it.name)}"/>\n   <metadata type="volume" key="volume_type" value="ModelPart"/>\n  </volume>\n </object>`).join('\n')}\n</config>`) } : {};
   return zipSync({
+    ...own,
     '[Content_Types].xml': strToU8('<?xml version="1.0" encoding="UTF-8"?>\n<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/></Types>'),
     '_rels/.rels': strToU8('<?xml version="1.0" encoding="UTF-8"?>\n<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Target="/3D/3dmodel.model" Id="rel0" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/></Relationships>'),
     '3D/3dmodel.model': strToU8(out.join('')),
@@ -49,8 +52,8 @@ export const pieceItem = (p: Piece): Item => ({ name: p.code, pos: laid(p), idx:
 export const spare = (name: string, s: Solid): Item => ({ name, pos: s.pos, idx: s.idx, zone: s.zone });
 
 /** The whole kit: one STL per piece in folders per plate, a coloured 3MF, a parts list and the build guide. */
-export function kitZip(o: { title: string; cut: CutPart[]; colors: string[]; guide: string; csv: string; extras: Item[]; folder?: (p: Piece) => string }): Uint8Array {
-  const files: Record<string, Uint8Array> = {}, items = o.cut.flatMap((c) => c.pieces.map(pieceItem)), all = o.cut.flatMap((c) => c.pieces);
+export function kitZip(o: { title: string; cut: CutPart[]; colors: string[]; guide: string; csv: string; extras: Item[]; folder?: (p: Piece) => string; set?: (p: Piece) => { walls: number; infill: number } }): Uint8Array {
+  const files: Record<string, Uint8Array> = {}, items = o.cut.flatMap((c) => c.pieces.map((p) => ({ ...pieceItem(p), ...(o.set ? { set: o.set(p) } : {}) }))), all = o.cut.flatMap((c) => c.pieces);
   items.forEach((it, i) => { files[`${o.folder?.(all[i]) ?? 'STL'}/${it.name}.stl`] = stl(it.pos, it.idx, it.name); });
   for (const e of o.extras) files[`Joints/${e.name}.stl`] = stl(e.pos, e.idx, e.name);
   files['All pieces in colour.3mf'] = threeMf([...items, ...o.extras], o.colors, o.title);

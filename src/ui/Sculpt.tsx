@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState } from 'react';
-import { addCut, addPics, type Cut, crop, cutsOf, drawViews, dropCut, dropPic, find, type Job, jobOf, land, look, pieceWords, sculpt, setCut, setShot, stopFind, swapSides, takeSheet, tryExample, useBoard, useCrops, type View, VIEWS } from '../sculpt/board';
+import { addCut, addPics, type Cut, crop, cutsOf, drawViews, dropCut, dropPic, type Fig, figShot, find, type Job, jobOf, land, look, pieceWords, sculpt, sculptWhole, setCut, setFig, setShot, stopFind, swapSides, takeSheet, tryExample, useBoard, useCrops, type View, VIEWS } from '../sculpt/board';
 import { viewsPrompt } from '../sculpt/prompt';
 import { AI_PIECES } from '../ai/lines';
 import { PARTS } from '../engine/parts';
@@ -10,6 +10,7 @@ import type { Stage } from '../three/stage';
 import { StageView } from '../three/StageView';
 import { Busy, Check, copy, Icon, saveFile, Seg } from './bits';
 import { Moves } from './Moves';
+import { openFigure } from './Figure';
 import { go } from './route';
 
 const SIDE: Record<View, string> = { front: 'Front', left: 'Their left', back: 'Back', right: 'Their right' };
@@ -34,7 +35,8 @@ export function Sculpt() {
           {b.sew.length > 0 && <><h3>Not for the printer</h3><p className="note">To sew or buy: {b.sew.join(', ')}.</p></>}
         </div>
         <div>
-          <h2>2. Only the pieces you want</h2>
+          {b.figs.length > 0 && <Whole />}
+          <h2>{b.figs.length > 0 ? 'Or only the pieces you want' : '2. Only the pieces you want'}</h2>
           {!parts.length && <><p className="note">Every box becomes a piece here. A helmet alone is fine. Several boxes for the same piece count as different sides of it.</p>
             {b.trying ? <Busy>{b.trying}</Busy> : !made.length && <div className="tryit"><p>No pictures at hand? See what happens after the sculpting, with three sculpts we made ourselves.</p><button className="btn" onClick={() => void tryExample()}>Try the example</button></div>}</>}
           {b.shop && parts.length > 0 && <div className="maker"><Seg label="Sculpted by" value={b.engine} options={Object.entries(b.shop.engines).map(([k, e]) => [k, e.name] as [string, string])} onChange={(engine) => useBoard.setState({ engine })} /><Check on={b.fine} onChange={(fine) => useBoard.setState({ fine })}>Finest colours too, {euro(b.shop.engines[b.engine].fine)} a piece instead of {euro(b.shop.engines[b.engine].price)}. The shape is as fine either way.</Check></div>}
@@ -45,6 +47,24 @@ export function Sculpt() {
         <div><h2>3. On your body</h2><p>{made.map((p) => PARTS[p].label).join(', ')}. Hollow inside, with room for padding.</p><div className="row"><button className="btn main" onClick={() => go('create-files')}>Adjust size and place</button><button className="btn" onClick={() => go('studio-cut')}><Icon n="studio" />Cut and join</button><button className="btn" onClick={() => go('print')}><Icon n="print" />Price and print</button></div></div></div>}
     </section>
   );
+}
+
+/** The whole character in one go, from the figures on a sheet. It then goes through the same door as a model file. */
+function Whole() {
+  const { figs, shop, whole, engine } = useBoard(), say = useApp((s) => s.say), used = figs.filter((f) => f.view !== 'skip'), front = used.some((f) => f.view === 'front');
+  const save = async () => { for (const f of used) await saveFile(`Figure ${f.view}.jpg`, new Uint8Array(await (await figShot(f)).arrayBuffer()), 'image/jpeg'); say(`${used.length} ${used.length === 1 ? 'picture' : 'pictures'} saved`); };
+  return <><h2>2. The whole figure at once</h2>
+    <p className="note">{figs.length === 1 ? 'One figure found.' : `${figs.length} figures found on your ${new Set(figs.map((f) => f.pic)).size === 1 ? 'picture' : 'pictures'}.`} Say from which side you see each one. A generator turns them into one model, and Suitwright takes that apart into pieces on your body.</p>
+    <div className="shots four figs">{figs.map((f) => <FigCard key={f.id} f={f} />)}</div>
+    <p className="note">Sides must be straight from the side. Leave out a view that is turned halfway, or it bends the model. Front and back alone work well.</p>
+    {whole.step ? <Busy>{whole.note}</Busy> : <>{whole.error && <p className="alert"><Icon n="warn" />{whole.error}</p>}
+      {shop ? <div className="row"><button className="btn main" disabled={!front} onClick={() => void sculptWhole()}><Icon n="spark" />Sculpt the figure, {euro(shop.engines[engine].fine)}</button></div> : shop === null && <ol className="byhand"><li><button className="btn small" disabled={!front} onClick={() => void save()}><Icon n="down" s={16} />Save {used.length === 1 ? 'the picture' : `the ${used.length} pictures`}</button></li><li>Open <a href={STUDIO} target="_blank" rel="noreferrer">Tripo Studio</a>, choose several views, and put each picture on its side. Take the most detailed setting with textures, and download it as GLB.</li><li><label className="btn small">Bring the GLB back<input type="file" hidden accept=".glb,.zip,.fbx" onChange={(e) => { const f = e.target.files?.[0]; if (f) void openFigure(f); e.target.value = ''; }} /></label></li></ol>}</>}
+    <p className="note">Leather, fur, cloth and rope come out as hard shapes. Click them away in the next step and sew them, or print them in TPU and paint them.</p></>;
+}
+const SEEN: Record<Fig['view'], string> = { ...SIDE, skip: 'Leave out' };
+function FigCard({ f }: { f: Fig }) {
+  const [src, setSrc] = useState(''); useEffect(() => { let u = '', on = true; void figShot(f).then((b) => { if (on) setSrc((u = URL.createObjectURL(b))); }, () => undefined); return () => { on = false; if (u) URL.revokeObjectURL(u); }; }, [f.id]);
+  return <figure className={f.view === 'skip' ? 'out' : ''}>{src ? <img src={src} alt="" /> : <span className="ph" />}<select aria-label="Seen from" value={f.view} onChange={(e) => setFig(f.id, e.target.value as Fig['view'])}>{(Object.keys(SEEN) as Fig['view'][]).map((v) => <option key={v} value={v}>{SEEN[v]}</option>)}</select></figure>;
 }
 
 /** The picture with a box per piece. Drag on an empty spot for a new one. */

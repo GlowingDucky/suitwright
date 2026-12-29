@@ -18,6 +18,7 @@ import { cm, tall, useApp, whose } from '../store';
 import { shapeOf, StageView } from '../three/StageView';
 import type { Stage, Tag } from '../three/stage';
 import { Busy, Icon, Rule, Seg } from './bits';
+import { Check } from './Check';
 import { Draw, Pinned } from './Draw';
 import { FitTable } from './Fit';
 import { Moves } from './Moves';
@@ -26,7 +27,7 @@ import { ShareDialog } from './Share';
 import { Shapes } from './Shapes';
 import { pieceMesh, useCutting } from './useCut';
 
-const TABS = { shape: 'Shape', draw: 'Draw', fit: 'Fit', colour: 'Colour', straps: 'Straps', cut: 'Cut', move: 'Move' } as const;
+const TABS = { shape: 'Shape', draw: 'Draw', fit: 'Fit', colour: 'Colour', straps: 'Straps', cut: 'Cut', move: 'Move', check: 'Check' } as const;
 export type TabId = keyof typeof TABS;
 const partOf = (key: string | null): PartId | null => (key ? (PART_IDS.find((p) => key === p || key === p + 'L' || key === p + 'R') ?? null) : null);
 
@@ -53,6 +54,7 @@ export function Studio({ tab }: { tab: TabId }) {
         {tab === 'colour' && <Colour sel={sel} setSel={setSel} />}
         {tab === 'straps' && <Straps />}
         {tab === 'cut' && <Cut one={one} setOne={setOne} />}
+        {tab === 'check' && <Check />}
         {tab === 'move' && <Move setPose={setPose} play={(id) => { setExplode(0); stage.current?.play(id); }} />}
         <button className="btn main full" onClick={() => go('print')}><Icon n="print" />Price and print this suit</button>
       </div>
@@ -165,6 +167,7 @@ function Cut({ one, setOne }: { one: string | null; setOne: (k: string | null) =
       <h2>Join the pieces with</h2><div className="styles" role="group" aria-label="Joint">{(Object.keys(JOINTS) as JointId[]).map((k) => <button key={k} aria-pressed={plan.joint === k} onClick={() => setPlan({ joint: k })}><b>{JOINTS[k].label}</b><span>{JOINTS[k].blurb}</span></button>)}</div>
       {plan.joint !== 'glue' && <Rule label="Gap around joints" min={5} max={40} step={5} major={1} value={Math.round(plan.tol * 100)} show={`${plan.tol.toFixed(2)} mm`} onChange={(v) => setPlan({ tol: v / 100 })} note="0.2 mm suits most printers. Go up if parts do not slide in." />}
       <label className="check"><input type="checkbox" id="stamp" checked={plan.label} onChange={(e) => setPlan({ label: e.target.checked })} /><span>Engrave the piece code on the inside</span></label>
+      {activeParts(useApp.getState().recipe).some((id) => cfg(useApp.getState().recipe, id).file?.from) && <><label className="check"><input type="checkbox" id="anchors" checked={plan.anchors !== false} onChange={(e) => setPlan({ anchors: e.target.checked })} /><span>Print strap anchors inside pieces from files</span></label><p className="note">Bridges for 25 and 40 mm webbing, where each piece hangs or closes. Off means loops you glue in yourself.</p></>}
       <h2>{busy ? 'Cutting' : `${pieces.length} pieces, ${joints} joints`}</h2>{error && <p className="alert"><Icon n="warn" />{error}</p>}
       {[...new Set(cuts.filter((c) => c.problem).map((c) => c.part))].map((q) => <p className="alert" key={q}><Icon n="warn" />{PARTS[q].label}: {cuts.find((c) => c.part === q)!.problem}</p>)}
       {nofit.length > 0 && <p className="alert"><Icon n="warn" />{nofit.map((q) => q.code).join(', ')} {nofit.length === 1 ? 'does' : 'do'} not fit your printer, even cut up. Send {nofit.length === 1 ? 'it' : 'them'} to a print shop.</p>}
@@ -193,7 +196,7 @@ function Move({ setPose, play }: { setPose: (p: PoseId) => void; play: (id: stri
       <Shapes />{wait && <p className="note">The joints are tested with the print shapes. You can pose and play the moves without them.</p>}
       {holes.length > 0 && <p className="alert"><Icon n="warn" />Not tested, because the file has holes: {holes.join(', ')}.</p>}
       {!wait && !res && !err && <Busy>Bending the joints</Busy>}{err && <p className="alert"><Icon n="warn" />{err}</p>}
-      {res && <ul className="moves">{MOVES.map((m) => { const r = res.find((q) => q.id === m.id)!; return <li key={m.id} className={r.ok ? '' : 'bad'}><div className="move-top"><button className="link" onClick={() => setPose(SHOW[m.id])}>{m.label}</button><b>{r.reach >= r.max ? `${r.max}°, free` : `${r.reach}°`}</b></div><div className="arc"><span style={{ width: `${(r.reach / r.max) * 100}%` }} /><i style={{ left: `${(r.need / r.max) * 100}%` }} title={`${r.need}° needed`} /></div><p>{r.ok ? `${m.act}.` : m.short} {r.hits && `${PARTS[r.hits[0]].label} meets ${PARTS[r.hits[1]].label.toLowerCase()}.`}</p>{!r.ok && <button className="btn small" disabled={!!fixing} onClick={() => void fix(m.id)}>{fixing === m.id ? 'Trimming' : m.tip}</button>}</li>; })}</ul>}
+      {res && <ul className="moves">{MOVES.map((m) => { const r = res.find((q) => q.id === m.id)!; return <li key={m.id} className={r.ok ? '' : 'bad'}><div className="move-top"><button className="link" onClick={() => setPose(SHOW[m.id])}>{m.label}</button><b>{r.skipped ? 'Not tested' : r.reach >= r.max ? `${r.max}°, free` : `${r.reach}°`}</b></div><div className="arc"><span style={{ width: `${(r.reach / r.max) * 100}%` }} /><i style={{ left: `${(r.need / r.max) * 100}%` }} title={`${r.need}° needed`} /></div><p>{r.skipped ? `Without a closed shape there is nothing to test: ${r.skipped.map((p) => PARTS[p].label.toLowerCase()).join(', ')}.` : r.ok ? `${m.act}.` : m.short} {r.hits && `${PARTS[r.hits[0]].label} meets ${PARTS[r.hits[1]].label.toLowerCase()}.`}</p>{!r.ok && !r.skipped && <button className="btn small" disabled={!!fixing} onClick={() => void fix(m.id)}>{fixing === m.id ? 'Trimming' : m.tip}</button>}</li>; })}</ul>}
       <p className="note">The mark on each bar is what you need for daily things.</p>
       {res && <Dances res={res} play={play} />}
     </>

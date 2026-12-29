@@ -10,7 +10,7 @@ import { SAMPLES } from './data/community';
 export interface Origin { id: string; name: string; by: string; body: Body }
 export interface Saved { id: string; recipe: Recipe; origin?: Origin; updated: number }
 export type Stage4 = 0 | 1 | 2 | 3; // to print, printed, finished, fitted
-export interface PrintPlan { joint: JointId; tol: number; label: boolean; material: string; set: PrintSettings; assign: Partial<Record<PartId, string>>; finish: FinishId; due: string; done: Record<string, Stage4> }
+export interface PrintPlan { joint: JointId; tol: number; label: boolean; material: string; set: PrintSettings; assign: Partial<Record<PartId, string>>; finish: FinishId; due: string; done: Record<string, Stage4>; /** Walls and infill by what each plate has to take, unless switched off. */ each?: boolean; /** Print strap anchors inside pieces from files, unless switched off. */ anchors?: boolean }
 
 interface Persisted {
   bodies: Body[]; bodyId: string; recipe: Recipe; origin?: Origin; draftId: string; drafts: Saved[];

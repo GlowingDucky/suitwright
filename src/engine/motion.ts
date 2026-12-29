@@ -17,15 +17,15 @@ export const MOVES: Move[] = [
   { id: 'hip', label: 'Lift your leg', act: 'Sit, climb stairs', short: 'You cannot sit down.', from: 0, to: 115, need: 85, a: ['tasset', 'thigh'], b: ['belt', 'abdomen'], pose: (d) => L({ hipFlex: d, knee: d }), fix: { tasset: { l: 0.88 }, thigh: { l: 0.84 }, belt: { l: 0.82 } }, tip: 'Shorten the hip plate, thigh and belt' },
   { id: 'knee', label: 'Bend your knee', act: 'Sit, kneel for a photo', short: 'You cannot kneel or sit normally.', from: 2, to: 135, need: 90, a: ['shin'], b: ['thigh'], pose: (d) => L({ knee: d }), fix: { shin: { l: 0.93 }, thigh: { l: 0.9 } }, tip: 'Shorten the thigh and shin' },
 ];
-export interface MoveResult { id: MoveId; reach: number; need: number; max: number; ok: boolean; hits: [PartId, PartId] | null; rest: number }
+export interface MoveResult { id: MoveId; reach: number; need: number; max: number; ok: boolean; hits: [PartId, PartId] | null; rest: number; /** Plates that could not be tested. The angle says nothing about them. */ skipped?: PartId[] }
 
 /**
  * Bends each joint until two plates bite into each other. Only plate against plate: skin, foam and
  * strap slack are not simulated, so treat the angle as the best case.
  */
 export function testMotion(mf: MF, body: Body, r: Recipe): MoveResult[] {
-  const rig = rigFor(body), on = new Set(activeParts(r)), solids = new Map<string, Manifold>();
-  const get = (id: PartId, right = false) => { const k = id + right; let m = solids.get(k); if (!m) { const s = buildPart(rig, r, id, 9); try { m = toManifold(mf, right ? mirror(s) : s).m; } catch { m = mf.Manifold.cube(0.01).translate([0, -9000, 0]); } solids.set(k, m); } return m; };
+  const rig = rigFor(body), on = new Set(activeParts(r)), solids = new Map<string, Manifold>(), miss = new Set<PartId>();
+  const get = (id: PartId, right = false) => { const k = id + right; let m = solids.get(k); if (!m) { const s = buildPart(rig, r, id, 9); try { m = toManifold(mf, right ? mirror(s) : s).m; } catch { miss.add(id); m = mf.Manifold.cube(0.01).translate([0, -9000, 0]); } solids.set(k, m); } return m; };
   const out: MoveResult[] = [];
   for (const mv of MOVES) {
     const A = mv.a.filter((p) => on.has(p)), B = mv.b.filter((p) => on.has(p));
@@ -50,6 +50,7 @@ export function testMotion(mf: MF, body: Body, r: Recipe): MoveResult[] {
     out.push({ id: mv.id, reach, need: mv.need, max: mv.to, ok: reach >= mv.need, hits: hit < 0 ? null : [pairs[hit][0], pairs[hit][1]], rest: Math.round(Math.max(...base)) });
   }
   for (const m of solids.values()) m.delete();
+  if (miss.size) for (const q of out) { const mv = MOVES.find((m) => m.id === q.id)!, l = [...mv.a, ...mv.b].filter((p) => miss.has(p)); if (l.length) { q.skipped = l; q.ok = false; } }
   return out;
 }
 

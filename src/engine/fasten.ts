@@ -18,9 +18,9 @@ export function straps(rig: Rig, r: Recipe): StrapRow[] {
   });
 }
 
-export function shopping(rig: Rig, r: Recipe, cut: CutPart[], joint: JointId): ShopItem[] {
+export function shopping(rig: Rig, r: Recipe, cut: CutPart[], joint: JointId, anchored = false): ShopItem[] {
   const rows = straps(rig, r), metres = (w: number) => rows.filter((x) => x.width === w).reduce((a, x) => a + (x.pieces * x.perPiece * x.length) / 1000, 0), count = (w: number) => rows.filter((x) => x.width === w).reduce((a, x) => a + x.pieces * x.perPiece, 0);
-  const joints = cut.reduce((a, c) => a + c.joints, 0), area = cut.reduce((a, c) => a + c.pieces.reduce((q, p) => q + p.area, 0), 0) / 2 / 1e6;
+  const mags = cut.reduce((a, c) => a + (c.magnets ?? 0), 0), joints = cut.reduce((a, c) => a + c.joints, 0) - (joint === 'magnet' ? 0 : mags), area = cut.reduce((a, c) => a + c.pieces.reduce((q, p) => q + p.area, 0), 0) / 2 / 1e6;
   const out: ShopItem[] = [
     { name: '25 mm webbing or elastic', qty: `${Math.ceil(metres(25) * 1.1)} m`, why: 'Arms, legs and hangers. Use elastic at elbows, knees and shoulders.' },
     { name: '40 mm webbing', qty: `${Math.ceil(metres(40) * 1.1)} m`, why: 'Chest, back and belt.' },
@@ -35,8 +35,9 @@ export function shopping(rig: Rig, r: Recipe, cut: CutPart[], joint: JointId): S
     if (joint === 'key' || joint === 'pin') out.push({ name: joint === 'key' ? 'Printed bow-tie keys' : 'Printed 5 × 16 mm pins', qty: String(joints), why: 'Included in your download, on one plate.' });
     if (joint !== 'magnet') out.push({ name: 'Glue for the seams', qty: '1 set', why: 'Two-part epoxy, or thick CA glue with activator.' });
   }
+  if (mags && joint !== 'magnet') out.push({ name: 'Neodymium magnets 6 × 3 mm', qty: String(mags * 2), why: 'For the pieces that open in two halves. Two per joint, plus a few spare.' });
   const own = rows.filter((x) => r.parts[x.id]?.file), n = own.reduce((a, x) => a + x.pieces * x.perPiece * 2, 0);
-  if (n) out.push({ name: 'Printed strap loops', qty: String(n), why: 'Files you brought have no strap slots. Glue a loop inside at both ends of each strap. Included in your download.' });
+  if (n && !anchored) out.push({ name: 'Printed strap loops', qty: String(n), why: 'Files you brought have no strap slots. Glue a loop inside at both ends of each strap. Included in your download.' });
   return out.filter((x) => !/^0(\.0)?( |$)/.test(x.qty));
 }
 /** How many glue-in loops the brought-along pieces need, per webbing width. */

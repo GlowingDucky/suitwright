@@ -4,6 +4,7 @@ import type { Side } from './body';
 import { type Solid, bounds, openEdges, volume as rawVolume } from './patch';
 import { PARTS } from './parts';
 import { type MF, fromManifold, toManifold } from './solid';
+import { bridge, type Mount } from './build';
 import { type V3, add, cross, dot, len, mul, norm, sub } from './vec';
 
 export const JOINTS = {
@@ -15,14 +16,14 @@ export const JOINTS = {
 } as const;
 export type JointId = keyof typeof JOINTS;
 
-export interface CutOpts { bed: V3; joint: JointId; tol: number; label: boolean; /** Where a front and a back half part, so the piece opens. */ halves?: number }
+export interface CutOpts { bed: V3; joint: JointId; tol: number; label: boolean; /** Where a front and a back half part, so the piece opens. That seam gets magnets. */ halves?: number; /** Strap anchors to print inside, each with a few places to try. */ mounts?: Mount[][] }
 export interface Piece {
   key: string; code: string; part: PartId; side: Side; solid: Solid; volume: number; area: number;
   /** Rotation that puts the piece on the bed, rows x, y, z. */
   rot: number[]; size: V3; support: number; fits: boolean; center: V3; shift: V3;
 }
 export interface Seam { a: string; b: string; joints: number }
-export interface CutPart { key: string; part: PartId; side: Side; pieces: Piece[]; seams: Seam[]; joints: number; closed: boolean; /** Why this plate could not be cut. */ problem?: string }
+export interface CutPart { key: string; part: PartId; side: Side; pieces: Piece[]; seams: Seam[]; joints: number; /** Of the joints, those on the seam that opens. */ magnets?: number; mounts?: (Mount & { piece: string })[]; closed: boolean; /** Why this plate could not be cut. */ problem?: string }
 
 const DIRS: V3[] = [];
 for (let x = -1; x <= 1; x++) for (let y = -1; y <= 1; y++) for (let z = -1; z <= 1; z++) if (x || y || z) DIRS.push(norm([x, y, z]));
@@ -239,14 +240,18 @@ export function cutPart(mf: MF, src: { key: string; id: PartId; side: Side; soli
 function build(mf: MF, src: { key: string; id: PartId; side: Side; solid: Solid }, o: CutOpts, base: string, planes: [number, number][]): CutPart {
   const S = src.solid, conv = toManifold(mf, S), ids = conv.ids;
   let whole = conv.m;
-  const J = JOINTS[o.joint], spots: { j: JointAt; plane: number }[] = [];
-  if (o.joint !== 'glue' && S.grid) planes.forEach(([a, v], i) => {
+  const kind = (i: number): JointId => (o.halves !== undefined && i === 0 ? 'magnet' : o.joint), spots: { j: JointAt; plane: number }[] = [];
+  if (S.grid) planes.forEach(([a, v], i) => {
+    const J = JOINTS[kind(i)]; if (kind(i) === 'glue') return;
     for (const j of jointSpots(S, a, v, planes.filter((_, k) => k !== i), Math.max(J.L, J.w) + 2)) if (spots.every((q) => len(sub(q.j.p, j.p)) > J.L * 2 + 4)) spots.push({ j, plane: i });
   });
   if (spots.length) {
-    const parts = spots.map((q) => joinery(mf, S, q.j, o.joint, o.tol)), add_ = mf.Manifold.union([whole, ...parts.map((p) => p.boss)]), cut = mf.Manifold.union(parts.flatMap((p) => p.cut)), next = add_.subtract(cut);
+    const parts = spots.map((q) => joinery(mf, S, q.j, kind(q.plane), o.tol)), add_ = mf.Manifold.union([whole, ...parts.map((p) => p.boss)]), cut = mf.Manifold.union(parts.flatMap((p) => p.cut)), next = add_.subtract(cut);
     parts.forEach((p) => { p.boss.delete(); p.cut.forEach((c) => c.delete()); }); add_.delete(); cut.delete(); whole.delete(); whole = next;
   }
+  // Strap anchors go where no seam, joint or other anchor is in the way.
+  const held: Mount[] = []; for (const tries of o.mounts ?? []) { const q = tries.find((c) => planes.every(([a, v]) => Math.abs(c.p[a] - v) > c.width / 2 + 9) && spots.every((x) => len(sub(x.j.p, c.p)) > c.width / 2 + 12) && held.every((x) => len(sub(x.p, c.p)) > (x.width + c.width) / 2 + 10)); if (q) held.push(q); }
+  if (held.length) { const l = held.map((q) => bridge(mf, q)), u = mf.Manifold.union([whole, ...l]); l.forEach((m) => m.delete()); if (u.status() === 'NoError' && !u.isEmpty()) { whole.delete(); whole = u; } else { u.delete(); held.length = 0; } }
   let frag: Manifold[] = [whole];
   for (const [a, v] of planes) {
     const n: V3 = [0, 0, 0]; n[a] = 1;
@@ -267,7 +272,7 @@ function build(mf: MF, src: { key: string; id: PartId; side: Side; solid: Solid 
       const g = f.getMesh(), votes = new Map<string, number>();
       for (let q = 0; q < g.vertProperties.length; q += g.numProp * 7) { const k = cell([g.vertProperties[q], g.vertProperties[q + 1], g.vertProperties[q + 2]]); votes.set(k, (votes.get(k) ?? 0) + 1); }
       const home = [...votes].sort((x, y) => y[1] - x[1])[0][0];
-      const px = stamp(mf, S, code, (p) => inBox(p) && cell(p) === home, spots.map((q) => q.j.p), planes);
+      const px = stamp(mf, S, code, (p) => inBox(p) && cell(p) === home, [...spots.map((q) => q.j.p), ...held.map((q) => q.p)], planes);
       if (px.length) { const u = mf.Manifold.union(px), n = f.subtract(u); px.forEach((x) => x.delete()); u.delete(); if (n.decompose().length === 1) { f.delete(); f = n; } else n.delete(); }
     }
     const solid = fromManifold(f, ids), w = orient(solid, o.bed);
@@ -275,16 +280,16 @@ function build(mf: MF, src: { key: string; id: PartId; side: Side; solid: Solid 
     solids.push(f);
   });
 
-  const seams = new Map<string, Seam>();
-  if (pieces.length > 1) for (const { j } of spots) {
+  const seams = new Map<string, Seam>(), where = (p: V3) => { let b = 0, d = 1e18; solids.forEach((s, i) => { const x = s.boundingBox(), e = [0, 1, 2].reduce((a, k) => a + Math.max(0, x.min[k] - p[k], p[k] - x.max[k]) ** 2, 0) + len(sub(pieces[i].center, p)) * 1e-3; if (e < d) { d = e; b = i; } }); return pieces[b].code; }, mounts = held.map((q) => ({ ...q, piece: where(q.p) })); let magnets = 0;
+  if (pieces.length > 1) for (const { j, plane } of spots) {
     const q = [-1, 1].map((d) => add(j.p, add(mul(j.e1, d * 5.6), mul(j.e3, 0.9))) as [number, number, number]);
     const hit = q.map((p) => solids.findIndex((s) => s.windingNumber([p])[0] !== 0));
     if (hit[0] < 0 || hit[1] < 0 || hit[0] === hit[1]) continue;
     const [a, b] = hit.sort((x, y) => x - y).map((i) => pieces[i].code), k = a + b, e = seams.get(k);
-    if (e) e.joints++; else seams.set(k, { a, b, joints: 1 });
+    if (o.halves !== undefined && plane === 0) magnets++; if (e) e.joints++; else seams.set(k, { a, b, joints: 1 });
   }
   solids.forEach((s) => s.delete());
-  return { key: src.key, part: src.id, side: src.side, pieces, seams: [...seams.values()], joints: [...seams.values()].reduce((a, s) => a + s.joints, 0), closed: pieces.every((p) => openEdges(p.solid) === 0) };
+  return { key: src.key, part: src.id, side: src.side, pieces, seams: [...seams.values()], joints: [...seams.values()].reduce((a, s) => a + s.joints, 0), ...(magnets ? { magnets } : {}), ...(mounts.length ? { mounts } : {}), closed: pieces.every((p) => openEdges(p.solid) === 0) };
 }
 
 /** Vertices of a piece as they lie on the print bed, corner at the origin. */

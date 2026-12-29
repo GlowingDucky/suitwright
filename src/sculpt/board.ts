@@ -8,12 +8,15 @@ import { makeExample } from '../engine/client';
 import { keepRaw, takeFile } from '../files';
 import { uid, useApp } from '../store';
 import { bare, wear } from './carve';
+import { figuresOn } from './sheet';
 
 export const VIEWS = ['front', 'left', 'back', 'right'] as const;
 export type View = (typeof VIEWS)[number];
 export interface Pic { id: string; blob: Blob; url: string; w: number; h: number }
 /** A box around one piece in one picture. Numbers run from 0 to 1. */
 export interface Cut { id: string; pic: string; part: PartId; side: 'L' | 'R' | 'C'; view: View; box: [number, number, number, number] }
+/** One whole figure on a character sheet. */
+export interface Fig { id: string; pic: string; box: Cut['box']; view: View | 'skip' }
 export interface Shot { blob: Blob; url: string }
 export interface Job {
   step: 'views' | 'sculpt' | 'carve' | null; note: string; error: string;
@@ -21,8 +24,8 @@ export interface Job {
   sheet: Partial<Record<View, Shot>>;
   done: { grams: number; pokes: boolean } | null; right: boolean;
 }
-interface S { ai: Ai | null | undefined; shop: Shop | null | undefined; pics: Pic[]; cuts: Cut[]; on: string; sel: string; finding: boolean; sew: string[]; error: string; jobs: Partial<Record<PartId, Job>>; engine: string; fine: boolean; draft: string; trying: string }
-export const useBoard = create<S>(() => ({ ai: undefined, shop: undefined, pics: [], cuts: [], on: '', sel: '', finding: false, sew: [], error: '', jobs: {}, engine: 'tripo', fine: false, draft: '', trying: '' }));
+interface S { ai: Ai | null | undefined; shop: Shop | null | undefined; pics: Pic[]; cuts: Cut[]; on: string; sel: string; finding: boolean; sew: string[]; error: string; jobs: Partial<Record<PartId, Job>>; engine: string; fine: boolean; draft: string; trying: string; figs: Fig[]; whole: { step: boolean; note: string; error: string } }
+export const useBoard = create<S>(() => ({ ai: undefined, shop: undefined, pics: [], cuts: [], on: '', sel: '', finding: false, sew: [], error: '', jobs: {}, engine: 'tripo', fine: false, draft: '', trying: '', figs: [], whole: { step: false, note: '', error: '' } }));
 const put = useBoard.setState, get = useBoard.getState;
 const blank: Job = { step: null, note: '', error: '', sheet: {}, done: null, right: false };
 export const jobOf = (s: S, p: PartId) => s.jobs[p] ?? blank;
@@ -32,10 +35,21 @@ export async function addPics(l: File[]) {
   put({ error: '' });
   for (const f of l) {
     const blob = await shrink(f, 3200); if (!blob) { put({ error: `${f.name} cannot be opened as a picture.` }); continue; }
-    const b = await createImageBitmap(blob), p: Pic = { id: uid(), blob, url: URL.createObjectURL(blob), w: b.width, h: b.height }; b.close(); put((s) => (s.pics.length < 6 ? { pics: [...s.pics, p], on: p.id } : s));
+    const b = await createImageBitmap(blob), p: Pic = { id: uid(), blob, url: URL.createObjectURL(blob), w: b.width, h: b.height }; const k = 560 / Math.max(b.width, b.height), c = document.createElement('canvas'); c.width = Math.round(b.width * k); c.height = Math.round(b.height * k); const x = c.getContext('2d', { willReadFrequently: true })!; x.drawImage(b, 0, 0, c.width, c.height); b.close();
+    let boxes: Cut['box'][] = []; try { boxes = figuresOn(x.getImageData(0, 0, c.width, c.height).data, c.width, c.height); } catch { /* the boxes can be drawn by hand */ }
+    put((s) => (s.pics.length < 6 ? { pics: [...s.pics, p], on: p.id, figs: [...s.figs, ...name4(boxes, s.figs.length).map((view, i) => ({ id: uid(), pic: p.id, box: boxes[i], view }))] } : s));
   }
 }
-export function dropPic(id: string) { const p = get().pics.find((q) => q.id === id); if (p) URL.revokeObjectURL(p.url); put((s) => { const pics = s.pics.filter((q) => q.id !== id); return { pics, cuts: s.cuts.filter((c) => c.pic !== id), on: s.on === id ? (pics[0]?.id ?? '') : s.on, sel: '' }; }); }
+/** A first guess at which view is which. Sheets mostly run from front to back. */
+function name4(b: Cut['box'][], had: number): Fig['view'][] { const free = VIEWS.filter((v) => !get().figs.some((f) => f.view === v)); if (b.length === 1) return [had ? (free[0] ?? 'skip') : 'front']; const l: Fig['view'][] = b.length === 2 ? ['front', 'back'] : b.length === 3 ? ['front', 'back', 'skip'] : ['front', 'left', 'right', 'back']; return b.map((_, i) => (had || !l[i] ? 'skip' : l[i])); }
+export const setFig = (id: string, view: Fig['view']) => put((s) => ({ figs: s.figs.map((f) => (f.id === id ? { ...f, view } : f.view === view && view !== 'skip' ? { ...f, view: 'skip' } : f)) }));
+/** One figure of a sheet as a square picture of its own. */
+export const figShot = (f: Fig) => crop({ id: f.id, pic: f.pic, part: 'chest', side: 'C', view: 'front', box: f.box }, true, true);
+export async function sculptWhole() {
+  const s = get(); put({ whole: { step: true, note: 'Sending the pictures', error: '' } });
+  try { const views: Record<string, object | undefined> = {}; for (const f of s.figs) if (f.view !== 'skip') views[f.view] = await b64(await figShot(f)); if (!views.front) throw new Error('Mark one figure as the front.'); const t = await post('sculpt', { engine: s.engine, fine: true, views }); await follow({ ...t, part: 'chest', kind: 'whole', right: false, t: Date.now() }); } catch (e) { put({ whole: { step: false, note: '', error: (e as Error).message } }); }
+}
+export function dropPic(id: string) { const p = get().pics.find((q) => q.id === id); if (p) URL.revokeObjectURL(p.url); put((s) => { const pics = s.pics.filter((q) => q.id !== id); return { pics, cuts: s.cuts.filter((c) => c.pic !== id), figs: s.figs.filter((f) => f.pic !== id), on: s.on === id ? (pics[0]?.id ?? '') : s.on, sel: '' }; }); }
 export function setCut(id: string, o: Partial<Cut>) { put((s) => ({ cuts: s.cuts.map((c) => (c.id === id ? { ...c, ...o } : c)) })); }
 export function addCut(pic: string, box: Cut['box']): string {
   const id = uid(), taken = new Set(get().cuts.map((c) => c.part)), part = (AI_PIECES.find((p) => !taken.has(p)) ?? 'helm') as PartId, mid = box[0] + box[2] / 2;
@@ -69,10 +83,11 @@ export function readFind(t: string, pics: string[]): { cuts: Cut[]; sew: string[
 }
 
 /** The boxed piece as a picture of its own, a little wider than the box. */
-export async function crop(c: Cut, square = false): Promise<Blob> {
-  const p = get().pics.find((q) => q.id === c.pic)!, b = await createImageBitmap(p.blob), m = 0.05 * Math.max(c.box[2] * p.w, c.box[3] * p.h), x = Math.max(0, c.box[0] * p.w - m), y = Math.max(0, c.box[1] * p.h - m), w = Math.min(p.w - x, c.box[2] * p.w + 2 * m), h = Math.min(p.h - y, c.box[3] * p.h + 2 * m);
+export async function crop(c: Cut, square = false, tight = false): Promise<Blob> {
+  const p = get().pics.find((q) => q.id === c.pic)!, b = await createImageBitmap(p.blob), m = tight ? 0 : 0.05 * Math.max(c.box[2] * p.w, c.box[3] * p.h), x = Math.max(0, c.box[0] * p.w - m), y = Math.max(0, c.box[1] * p.h - m), w = Math.min(p.w - x, c.box[2] * p.w + 2 * m), h = Math.min(p.h - y, c.box[3] * p.h + 2 * m);
   const s = Math.max(1, Math.min(4, 1024 / Math.max(w, h))), W = Math.round(w * s), H = Math.round(h * s), side = Math.max(W, H), k = document.createElement('canvas'); k.width = square ? side : W; k.height = square ? side : H;
   const g = k.getContext('2d')!; g.fillStyle = '#f1f1f1'; g.fillRect(0, 0, k.width, k.height); g.imageSmoothingQuality = 'high'; g.drawImage(b, x, y, w, h, (k.width - W) / 2, (k.height - H) / 2, W, H); b.close();
+  if (tight) { const q = [0.02, 0.98].map((f) => g.getImageData(Math.round((k.width - W) / 2 + W * f), Math.round((k.height - H) / 2 + H * 0.02), 1, 1).data), l = Math.ceil((k.width - W) / 2) + 1; for (const [i, d] of q.entries()) { g.fillStyle = `rgb(${d[0]} ${d[1]} ${d[2]})`; g.fillRect(i ? k.width - l : 0, 0, l, k.height); } } // the sides go on in the colour of the sheet, or a generator takes them for a frame
   return new Promise((ok, no) => k.toBlob((q) => (q ? ok(q) : no(new Error('This picture could not be cut.'))), 'image/jpeg', 0.94));
 }
 export const cutsOf = (s: S, p: PartId) => s.cuts.filter((c) => c.part === p).sort((a, b) => VIEWS.indexOf(a.view) - VIEWS.indexOf(b.view));
@@ -92,11 +107,12 @@ export async function splitSheet(b: Blob): Promise<Job['sheet']> {
 }
 export async function takeSheet(p: PartId, f: File) { try { job(p, { sheet: await splitSheet(f), error: '' }); } catch { job(p, { error: `${f.name} cannot be opened as a picture.` }); } }
 
-type Ticket = { model: string; id: string; part: PartId; kind: 'views' | 'sculpt'; right: boolean; t: number };
+type Ticket = { model: string; id: string; part: PartId; kind: 'views' | 'sculpt' | 'whole'; right: boolean; t: number };
 /** Work that was paid for survives a reload. */
 const open = { all: (): Ticket[] => { try { return (JSON.parse(localStorage.getItem('suitwright-jobs') ?? '[]') as Ticket[]).filter((q) => Date.now() - q.t < 864e5); } catch { return []; } }, save: (l: Ticket[]) => { try { localStorage.setItem('suitwright-jobs', JSON.stringify(l)); } catch { /* private window */ } } };
 const post = async (path: string, body: object) => { const r = await fetch(`ai/${path}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }), j = await r.json().catch(() => ({})); if (!r.ok) throw new Error(j.error === 'key' ? 'fal.ai does not accept the key of this server.' : j.error === 'money' ? 'The fal.ai account of this server is out of credit.' : j.error === 'picture' ? 'A picture could not be used. Try another one.' : j.why ? `The service said: ${j.why}` : 'The service could not be reached.'); return j as { model: string; id: string }; };
 async function follow(k: Ticket) {
+  const job = (p: PartId, o: Partial<Job>) => (k.kind === 'whole' ? put((s) => ({ whole: { step: o.step === null ? false : s.whole.step, note: o.note ?? s.whole.note, error: o.error ?? '' } })) : put((s) => ({ jobs: { ...s.jobs, [p]: { ...jobOf(s, p), ...o } } })));
   open.save([...open.all().filter((q) => q.id !== k.id), k]); let miss = 0;
   try {
     for (;;) {
@@ -109,6 +125,7 @@ async function follow(k: Ticket) {
       else {
         job(k.part, { note: 'Bringing it over' }); const r = await fetch(`ai/file?u=${encodeURIComponent(s.file)}`); if (!r.ok) throw new Error('The result could not be fetched. Reload this page to try again.'); const b = await r.blob();
         if (k.kind === 'views') job(k.part, { sheet: await splitSheet(b), right: k.right, step: null, note: '' });
+        else if (k.kind === 'whole') { job(k.part, { step: null, note: '' }); void (await import('../ui/Figure')).openFigure(new File([b], 'Sculpted figure.glb')); }
         else await land(k.part, new File([b], `${PARTS[k.part].label} sculpt.glb`), k.right, true);
         open.save(open.all().filter((q) => q.id !== k.id)); return;
       }
@@ -147,5 +164,5 @@ let looked = false;
 export function look() {
   if (looked) return; looked = true;
   void connect().then((ai) => put({ ai }), () => put({ ai: null }));
-  void server().then((s) => { put({ shop: s?.shop ?? null }); if (s?.shop) for (const k of open.all()) if (!jobOf(get(), k.part).step) { job(k.part, { step: k.kind, note: 'Picking up where it was', right: k.right }); void follow(k); } });
+  void server().then((s) => { put({ shop: s?.shop ?? null }); if (s?.shop) for (const k of open.all()) if (k.kind === 'whole') { put({ whole: { step: true, note: 'Picking up where it was', error: '' } }); void follow(k); } else if (!jobOf(get(), k.part).step) { job(k.part, { step: k.kind, note: 'Picking up where it was', right: k.right }); void follow(k); } });
 }

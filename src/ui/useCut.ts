@@ -19,9 +19,9 @@ interface Cuts { parts: Partial<Record<PartId, { sig: string; cut: CutPart[] }>>
 export const useCuts = create<Cuts>(() => ({ parts: {}, left: 0, error: '' }));
 const beds = (l: [number, number, number][]) => [...l].sort((a, b) => b[0] * b[1] * b[2] - a[0] * a[1] * a[2])[0];
 
-export function optsFor(id: PartId, plan: PrintPlan, printers: { id: string; count: number; bed?: [number, number, number] }[], shops: Partner[]): CutOpts {
+export function optsFor(id: PartId, plan: PrintPlan, printers: { id: string; count: number; bed?: [number, number, number] }[], shops: Partner[]): CutOpts & { anchors: boolean } {
   const s = shops.find((p) => p.id === plan.assign[id]);
-  return { bed: s?.bed ?? beds(printers.map((p) => printerOf(p).bed)), joint: plan.joint, tol: plan.tol, label: plan.label };
+  return { bed: s?.bed ?? beds(printers.map((p) => printerOf(p).bed)), joint: plan.joint, tol: plan.tol, label: plan.label, anchors: plan.anchors !== false };
 }
 const sigOf = (body: Body, r: Recipe, id: PartId, o: CutOpts) => { const c = (p: PartId) => ({ ...cfg(r, p), tint: 0 }); const f = cfg(r, id); return JSON.stringify([f.file && getRaw(f.file.id) ? 1 : 0, f.fileR && getRaw(f.fileR.id) ? 1 : 0, body.m, body.depth, body.scan ? 1 : 0, r.style, r.crest, r.bulk, r.relief, r.point, r.wall, r.pad, c(id), id === 'visor' || id === 'crest' ? c('helm') : 0, o]); };
 
@@ -30,7 +30,7 @@ export function useCutting() {
   const { recipe, plan, printers } = useApp(), body = useApp((s) => s.body()), shops = usePartners(), st = useCuts(), tick = useFiles((s) => s.tick);
   const ids = useMemo(() => activeParts(recipe), [recipe]);
   const lack = useMemo(() => new Set(toMake(recipe, body).map((q) => q.id)), [recipe, body, tick]); // shown, but without a shape for the printer yet
-  const want = useMemo(() => ids.filter((id) => !lack.has(id)).map((id) => { const opts = optsFor(id, plan, printers, shops); return { id, opts, sig: sigOf(body, recipe, id, opts) }; }), [ids, lack, body, recipe, plan.joint, plan.tol, plan.label, plan.assign, printers, shops, tick]);
+  const want = useMemo(() => ids.filter((id) => !lack.has(id)).map((id) => { const opts = optsFor(id, plan, printers, shops); return { id, opts, sig: sigOf(body, recipe, id, opts) }; }), [ids, lack, body, recipe, plan.joint, plan.tol, plan.label, plan.anchors, plan.assign, printers, shops, tick]);
   const todo = want.filter((w) => st.parts[w.id]?.sig !== w.sig), key = todo.map((t) => t.id + t.sig).join();
   useEffect(() => {
     if (!todo.length) { useCuts.setState({ left: 0 }); return; }
