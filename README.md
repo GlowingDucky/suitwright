@@ -52,7 +52,7 @@ No generator connected? The same screen saves the cropped pictures, you sculpt t
 
 **From a whole character.** Drop the zip from a model site as it is, or a GLB, glTF, FBX, DAE or OBJ with its pictures. Suitwright matches loose pictures to materials by name, turns relief pictures the right way up, reads the bone names (Mixamo, Unreal, Maya, 3ds Max, Rigify and lookalikes), stands the figure up straight and sorts every bit of surface into helmet, chest, arms and legs. Skins that run over a joint are cut there in a clean line. Without a skeleton the joints are found from the outline, which needs a figure that stands straight. Blender files have to be exported as .glb first.
 
-You click away skin, cloth and weapons: a piece, a material, one loose part, everything that looks like it, or a whole colour. What remains goes on your body as it is, with all its pictures. The whole figure gets one scale, limbs follow the length of yours, boots grow over your own shoes, and a piece bulges softly where you are wider than the character.
+You click away skin, cloth and weapons: a piece, a material, one loose part, everything that looks like it, or a whole colour. What remains goes on your body as it is, with all its pictures. The whole figure gets one scale, limbs follow the length of yours, boots grow over your own shoes, and a piece bulges softly where you are wider than the character. A plate that exists on one side only stays on that side. Long hair, hoods and scraps of strap no longer throw off the fit.
 
 ### From a character to a costume
 
@@ -142,9 +142,10 @@ Only recipes, names and the maker's height are stored. Proportions are added whe
 - The strength advice is a rule of thumb per piece, not a calculation. The movement check bends stiff plates and knows no elastic. Sight and air are measured from where eyes and mouth usually are.
 - Generators guess what no picture shows. Straps, chain mail, fur, leather and lights are better bought or sewn than sculpted.
 - **Not proven on a printer yet.** The files are checked for being closed, in one piece and within the bed, and the joints are there, but nobody has printed a suit. Print one forearm and one joint first.
-- Bringing files was tested on our own armour, turned and rescaled, not on files from many different modellers. A file with holes is flagged and has to be repaired first. Domes, such as shoulders and knees, are cut but get no joints. Very thick or very ornate insides fit less closely.
-- Cost and time come from volume and surface, not from a slicer. Expect up to a quarter of difference.
+- Bringing files was tested on our own armour, turned and rescaled, not on files from many different modellers. A file with holes is flagged and has to be repaired first. Seams get joints where the wall is wide enough; loose bits and very narrow seams have to be glued, and the Check page says which. Very thick or very ornate insides fit less closely.
+- Cost and time come from volume and surface, not from a slicer. The support part was compared with PrusaSlicer's tree supports on three pieces. Grid supports took two to three times as much. Fine relief prints slower than the estimate says.
 - Photo and scan measuring was tested on computer-made bodies, with errors up to about 6%. Real people, clothes and hair will be worse. Check chest, waist, thigh, calf and forearm by tape.
+- A hood, scarf or skirt from a character collides as a hard plate. Leave it out and sew it, and the head turns freely again.
 - The movement check knows plates, not skin, foam or strap slack.
 - Crests are glued on without built-in pins.
 - The database accepts builds, reports and print orders with a quote and accept flow. The app can send a print request, but has no screen yet for shops to answer it, for posting build photos or for reporting a suit. Payment is not included.
