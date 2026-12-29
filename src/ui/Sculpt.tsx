@@ -1,5 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
-import { addCut, addPics, type Cut, crop, cutsOf, drawViews, dropCut, dropPic, type Fig, figShot, find, type Job, jobOf, land, look, pieceWords, sculpt, sculptWhole, setCut, setFig, setShot, stopFind, swapSides, takeSheet, tryExample, useBoard, useCrops, type View, VIEWS } from '../sculpt/board';
+import { addCut, addPics, type Cut, crop, engineOf, forget, receive, redraw, relink, cutsOf, drawViews, dropCut, dropPic, type Fig, figShot, find, type Job, jobOf, land, look, pieceWords, sculpt, sculptWhole, setCut, setFig, setShot, stopFind, swapSides, takeSheet, tryExample, useBoard, useCrops, type View, VIEWS } from '../sculpt/board';
+import { ADDRESS, NAME, REDRAW } from '../sculpt/fal';
 import { viewsPrompt } from '../sculpt/prompt';
 import { AI_PIECES } from '../ai/lines';
 import { PARTS } from '../engine/parts';
@@ -24,7 +25,7 @@ export function Sculpt() {
   return (
     <section className="wrap sculpt">
       <a className="link" href="#create">All ways to create</a><h1>Sculpt it from pictures</h1>
-      <p className="lead">For organic shapes, spikes, scars and worn metal. You pick the pieces, a 3D generator sculpts each one with real depth, and Suitwright carves it hollow to your body, cuts it and adds the joints.</p>
+      <p className="lead">A 3D generator makes a real model of your pictures, with depth. Suitwright puts it on your body, makes it hollow, cuts it and adds the joints. Is your character on a model site as a 3D file? Then <a href="#create-files">bring that file</a>, it is usually sharper than a sculpt from pictures.</p>
       <div className="sculpt-grid">
         <div>
           <h2>1. Pictures from every side you have</h2>
@@ -35,7 +36,7 @@ export function Sculpt() {
           {b.sew.length > 0 && <><h3>Not for the printer</h3><p className="note">To sew or buy: {b.sew.join(', ')}.</p></>}
         </div>
         <div>
-          {b.figs.length > 0 && <Whole />}
+          <Ready />{b.figs.length > 0 && <Whole />}
           <h2>{b.figs.length > 0 ? 'Or only the pieces you want' : '2. Only the pieces you want'}</h2>
           {!parts.length && <><p className="note">Every box becomes a piece here. A helmet alone is fine. Several boxes for the same piece count as different sides of it.</p>
             {b.trying ? <Busy>{b.trying}</Busy> : !made.length && <div className="tryit"><p>No pictures at hand? See what happens after the sculpting, with three sculpts we made ourselves.</p><button className="btn" onClick={() => void tryExample()}>Try the example</button></div>}</>}
@@ -49,17 +50,44 @@ export function Sculpt() {
   );
 }
 
-/** The whole character in one go, from the figures on a sheet. It then goes through the same door as a model file. */
+/** The whole character in one go, from the figures on a sheet or from one picture. It then goes through the same door as a model file. */
 function Whole() {
-  const { figs, shop, whole, engine } = useBoard(), say = useApp((s) => s.say), used = figs.filter((f) => f.view !== 'skip'), front = used.some((f) => f.view === 'front');
+  const b = useBoard(), { figs, shop, whole, link, redrawn } = b, say = useApp((s) => s.say), used = figs.filter((f) => f.view !== 'skip'), front = used.some((f) => f.view === 'front'), views = redrawn ? (['front', 'back'] as View[]) : used.map((f) => f.view as View), engine = engineOf(b, views), fal = shop?.via === 'fal', rough = used.length < 2 || used.some((f) => f.loose);
   const save = async () => { for (const f of used) await saveFile(`Figure ${f.view}.jpg`, new Uint8Array(await (await figShot(f)).arrayBuffer()), 'image/jpeg'); say(`${used.length} ${used.length === 1 ? 'picture' : 'pictures'} saved`); };
+  const make = shop && <button className={`btn ${fal && rough && !redrawn ? '' : 'main'}`} disabled={!front && !redrawn} onClick={() => void sculptWhole()}><Icon n="spark" />{redrawn ? 'Sculpt it' : fal && rough ? 'Sculpt my picture as it is' : 'Sculpt the figure'}, {euro(shop.engines[engine].fine)}</button>;
   return <><h2>2. The whole figure at once</h2>
-    <p className="note">{figs.length === 1 ? 'One figure found.' : `${figs.length} figures found on your ${new Set(figs.map((f) => f.pic)).size === 1 ? 'picture' : 'pictures'}.`} Say from which side you see each one. A generator turns them into one model, and Suitwright takes that apart into pieces on your body.</p>
+    <p className="note">{figs.length === 1 ? 'One figure.' : `${figs.length} figures.`} Say from which side you see each one. A 3D generator makes one model of them, and Suitwright takes that apart into pieces on your body.</p>
     <div className="shots four figs">{figs.map((f) => <FigCard key={f.id} f={f} />)}</div>
-    <p className="note">Sides must be straight from the side. Leave out a view that is turned halfway, or it bends the model. Front and back alone work well.</p>
+    {figs.length > 1 && <p className="note">Sides must be straight from the side. Leave out a view that is turned halfway, or it bends the model.</p>}
+    {shop && b.engine !== engine && <p className="note">{shop.engines[engine].name} makes this one, because {shop.engines[b.engine].name} ignores a back view when there is no side view.</p>}
     {whole.step ? <Busy>{whole.note}</Busy> : <>{whole.error && <p className="alert"><Icon n="warn" />{whole.error}</p>}
-      {shop ? <div className="row"><button className="btn main" disabled={!front} onClick={() => void sculptWhole()}><Icon n="spark" />Sculpt the figure, {euro(shop.engines[engine].fine)}</button></div> : shop === null && <ol className="byhand"><li><button className="btn small" disabled={!front} onClick={() => void save()}><Icon n="down" s={16} />Save {used.length === 1 ? 'the picture' : `the ${used.length} pictures`}</button></li><li>Open <a href={STUDIO} target="_blank" rel="noreferrer">Tripo Studio</a>, choose several views, and put each picture on its side. Take the most detailed setting with textures, and download it as GLB.</li><li><label className="btn small">Bring the GLB back<input type="file" hidden accept=".glb,.zip,.fbx" onChange={(e) => { const f = e.target.files?.[0]; if (f) void openFigure(f); e.target.value = ''; }} /></label></li></ol>}</>}
+      {fal && (redrawn ? <div className="redrawn"><h3>Check the drawings first</h3>{redrawn.look.length > 0 && <div className="shots">{redrawn.look.map((u, i) => <figure key={i}><img src={u} alt={i ? 'Drawn from the back' : 'Drawn from the front'} /></figure>)}</div>}<p className="note">Open the <a href={redrawn.front} target="_blank" rel="noreferrer">front</a> and the <a href={redrawn.back} target="_blank" rel="noreferrer">back</a>. What is wrong there ends up in the model.</p></div>
+        : rough && <p className="note">A generator needs a figure that stands straight, with free arms and empty hands. With one picture, or a pose with a weapon, have it drawn again first.</p>)}
+      {shop && <div className="row">{fal && !redrawn && rough && <button className="btn main" disabled={!used.length} onClick={() => void redraw()}>Draw it straight first, {euro(REDRAW)}</button>}{make}{redrawn && <><button className="btn" onClick={() => void redraw()}>Draw again, {euro(REDRAW)}</button><button className="link" onClick={() => useBoard.setState({ redrawn: null })}>Use my own pictures</button></>}</div>}
+      {(link === 'add' || link === 'again') && <Connect />}
+      {shop === null && <details className="hand" open={link === 'none'}><summary>{link === 'none' ? 'Make the model in Tripo Studio or Meshy' : 'Or carry the pictures over yourself'}</summary><ol><li><button className="btn small" disabled={!front} onClick={() => void save()}><Icon n="down" s={16} />Save {used.length === 1 ? 'the picture' : `the ${used.length} pictures`}</button></li><li>Open <a href={STUDIO} target="_blank" rel="noreferrer">Tripo Studio</a> or <a href="https://www.meshy.ai" target="_blank" rel="noreferrer">Meshy</a>, choose several views, and put each picture on its side. Take the most detailed setting with textures. Free accounts limit views and detail.</li><li>Download it as GLB, then <label className="btn small">Open it here<input type="file" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) void openFigure(f); e.target.value = ''; }} /></label></li></ol></details>}</>}
     <p className="note">Leather, fur, cloth and rope come out as hard shapes. Click them away in the next step and sew them, or print them in TPU and paint them.</p></>;
+}
+
+/** One time only: the viewer adds fal to their own Claude. */
+function Connect() {
+  const { link } = useBoard(), say = useApp((s) => s.say), [busy, setBusy] = useState(false);
+  const again = async () => { setBusy(true); const l = await relink(); setBusy(false); say(l === 'ready' ? 'fal is connected' : 'Not there yet. Reload this page after you add it.'); };
+  return <div className="connect"><h3>{link === 'again' ? 'Sign in to fal again' : 'Connect a real 3D generator, once'}</h3>
+    {link === 'again' ? <p>Your sign-in has ended. Open <a href="https://claude.ai/plugins" target="_blank" rel="noreferrer">Plugins in Claude</a>, choose fal and reconnect.</p> : <>
+      <p>This page cannot sculpt by itself. fal offers Tripo and Meshy through Claude, with your own account.</p>
+      <ol><li>Open <a href="https://claude.ai/plugins" target="_blank" rel="noreferrer">Plugins in Claude</a>, choose Add, then "Add custom connector".</li>
+        <li>Name it <b>{NAME}</b>, in small letters, and paste this address: <button className="link" onClick={async () => say((await copy(ADDRESS)) ? 'Address copied' : 'Copying is blocked here')}>{ADDRESS}</button></li>
+        <li>Sign in to fal and add some credit there. A figure costs about $0.75 to $2.</li><li>Reload this page.</li></ol></>}
+    {busy ? <Busy>Looking for fal</Busy> : <button className="btn" onClick={() => void again()}>I did this, check again</button>}</div>;
+}
+
+/** Models that are finished. This page may not fetch them, so the viewer saves and opens them. */
+function Ready() {
+  const { ready, jobs } = useBoard(); if (!ready.length) return null;
+  return <div className="connect ready">{ready.map((k) => <div key={k.id}><h3>{k.kind === 'whole' ? 'Your figure is sculpted' : `${PARTS[k.part].label} is sculpted`}</h3>
+    {jobs[k.part]?.step === 'carve' ? <Busy>{jobs[k.part]!.note}</Busy> : <ol><li><a className="btn small main" href={k.file} target="_blank" rel="noreferrer"><Icon n="down" s={16} />Save the model</a></li><li><label className="btn small"><Icon n="upload" s={16} />Open it here<input type="file" hidden onChange={(e) => { const f = e.target.files?.[0]; if (f) void receive(k, f); e.target.value = ''; }} /></label></li></ol>}
+    <button className="link" onClick={() => forget(k)}>Remove from this list</button></div>)}</div>;
 }
 const SEEN: Record<Fig['view'], string> = { ...SIDE, skip: 'Leave out' };
 function FigCard({ f }: { f: Fig }) {
@@ -107,7 +135,7 @@ function Crop({ c }: { c: Cut }) {
 }
 
 function Card({ p, next }: { p: PartId; next: boolean }) {
-  const s = useBoard(), j = jobOf(s, p), cuts = cutsOf(s, p), shots = VIEWS.filter((v) => j.sheet[v]), E = s.shop?.engines[s.engine], [note, setNote] = useState('');
+  const s = useBoard(), j = jobOf(s, p), cuts = cutsOf(s, p), shots = VIEWS.filter((v) => j.sheet[v]), E = s.shop?.engines[engineOf(s, shots)], [note, setNote] = useState('');
   return (
     <li><h3>{PARTS[p].label}{PARTS[p].lr && <small>pair, the other side is mirrored</small>}</h3>
       {cuts.length > 0 && !shots.length && <div className="shots">{cuts.map((c) => <Crop key={c.id} c={c} />)}</div>}
@@ -115,7 +143,7 @@ function Card({ p, next }: { p: PartId; next: boolean }) {
       {j.step && <Busy>{j.note}</Busy>}{j.error && <p className="alert"><Icon n="warn" />{j.error}</p>}
       {j.done && !j.step && <p className="fine-line"><Icon n="check" s={18} />On your body, {j.done.grams} g if printed solid.{j.done.pokes ? ' Your body still pokes through somewhere. Make it a little larger under Adjust.' : ''}{p === 'helm' && !cfg(useApp.getState().recipe, 'helm').file?.from?.eyes ? ' You cannot see out yet: cut the eyes under Adjust.' : ''}</p>}
       {!j.step && s.shop && <>
-        {!shots.length && cuts.length > 0 && <><label className="field">Anything the pictures do not show<input value={note} maxLength={300} placeholder="Flat back, two buckles inside" onChange={(e) => setNote(e.target.value)} /></label><div className="row"><button className="btn main" onClick={() => void drawViews(p, note)}>Draw it from four sides, {euro(s.shop.views)}</button><button className="btn" onClick={() => void useCrops(p)}>Use my pictures as they are</button></div></>}
+        {!shots.length && cuts.length > 0 && <>{s.shop.views > 0 && <label className="field">Anything the pictures do not show<input value={note} maxLength={300} placeholder="Flat back, two buckles inside" onChange={(e) => setNote(e.target.value)} /></label>}<div className="row">{s.shop.views > 0 && <button className="btn main" onClick={() => void drawViews(p, note)}>Draw it from four sides, {euro(s.shop.views)}</button>}<button className={`btn ${s.shop.views ? '' : 'main'}`} onClick={() => void useCrops(p)}>Use my pictures as they are</button></div></>}
         {shots.length > 0 && <div className="row"><button className={`btn ${j.done ? '' : 'main'}`} disabled={!j.sheet.front} onClick={() => void sculpt(p)}><Icon n="spark" />{j.done ? 'Sculpt again' : 'Sculpt it'}, {euro(s.fine ? E!.fine : E!.price)}</button>{cuts.length > 0 && <button className="btn" onClick={() => useBoard.setState((q) => ({ jobs: { ...q.jobs, [p]: { ...j, sheet: {} } } }))}>Start over</button>}</div>}
       </>}
       {!j.step && s.shop === null && <Hand key={next ? 'next' : 'later'} p={p} j={j} cuts={cuts} open={next} />}

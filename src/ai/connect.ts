@@ -12,8 +12,8 @@ export interface Ai {
   /** Marks the separate pieces in pictures. Resolves the raw answer. */
   find: (pictures: Blob[], signal: AbortSignal) => Promise<string>;
 }
-/** What a server of your own offers besides Claude. */
-export interface Shop { engines: Record<string, { name: string; price: number; fine: number }>; views: number }
+/** The 3D generators this page can reach: through a server of your own, or through the viewer's fal connector in Claude. */
+export interface Shop { engines: Record<string, { name: string; price: number; fine: number }>; views: number; via?: 'fal' }
 export { LIMITS };
 const query = (a: Ask): Query => ({ words: a.words, follow: a.follow, pictures: a.pictures.length, only: a.only, design: a.design, render: !!a.render });
 /** The full question as one text, for people who would rather paste it into an AI chat of their own. */

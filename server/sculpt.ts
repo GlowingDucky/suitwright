@@ -1,18 +1,14 @@
 import { fal } from '@fal-ai/client';
 import { viewsPrompt } from '../supabase/functions/_shared/ask.ts';
+import { DRAW as VIEWS, type Engine, ENGINES, MESHY, plan, SIDES, TRIPO, TRIPO1, type View } from './plan.ts';
+export { ENGINES, type View };
 
 /**
  * Pictures to sculpts, by way of fal.ai: one key for the image model and for both 3D generators. The page only says
  * what it wants, never which address to call, so the key cannot be used for anything else.
  */
-export type View = 'front' | 'left' | 'back' | 'right';
 type Pics = Partial<Record<View, Blob>>;
-export const ENGINES = {
-  tripo: { name: 'Tripo H3.5', price: 0.55, fine: 0.75 },
-  meshy: { name: 'Meshy 7.5', price: 1.4, fine: 1.6 },
-} as const;
 export const VIEWS_PRICE = 0.3;
-const VIEWS = 'fal-ai/nano-banana-pro/edit', TRIPO = 'tripo3d/h3.5/multiview-to-3d', TRIPO1 = 'tripo3d/h3.5/image-to-3d', MESHY = 'meshy/v7.5/multi-image-to-3d';
 const KNOWN = new Set([VIEWS, TRIPO, TRIPO1, MESHY]);
 
 const up = (b: Blob) => fal.storage.upload(b);
@@ -23,14 +19,10 @@ export async function drawViews(piece: string, note: string, refs: Blob[]): Prom
   const image_urls = await Promise.all(refs.map(up)), r = await fal.queue.submit(VIEWS, { input: { prompt: viewsPrompt(piece, note), image_urls, aspect_ratio: '1:1', resolution: '4K', output_format: 'png' } as never });
   return { model: VIEWS, id: r.request_id };
 }
-export async function sculpt(engine: keyof typeof ENGINES, fine: boolean, p: Pics): Promise<Job> {
-  const send = async (model: string, input: object) => ({ model, id: (await fal.queue.submit(model, { input: input as never })).request_id });
+export async function sculpt(engine: Engine, fine: boolean, p: Pics): Promise<Job> {
   if (!p.front) throw new Error('front');
-  if (engine === 'meshy') { const l = (['front', 'left', 'back', 'right'] as View[]).map((v) => p[v]).filter((b): b is Blob => !!b); return send(MESHY, { image_urls: await Promise.all(l.map(up)), geometry_resolution: '4k', should_remesh: false, should_texture: true, texture_resolution: fine ? '8k' : '4k', target_formats: ['glb'], image_enhancement: false }); }
-  // Tripo reads its pictures by position: front, left, back, right. A gap would shift the rest, so the row stops there.
-  const row: Blob[] = [p.front]; for (const v of ['left', 'back', 'right'] as View[]) { if (!p[v]) break; row.push(p[v]!); }
-  const how = { texture: true, pbr: false, texture_quality: fine ? 'extreme' : 'standard', geometry_quality: 'detailed', face_limit: 2_000_000, upscale: true, orientation: 'default' };
-  return row.length > 1 ? send(TRIPO, { image_urls: await Promise.all(row.map(up)), ...how }) : send(TRIPO1, { image_url: await up(row[0]), ...how });
+  const q = plan(engine, fine, SIDES.filter((v) => p[v])), urls = await Promise.all(q.views.map((v) => up(p[v]!)));
+  return { model: q.model, id: (await fal.queue.submit(q.model, { input: q.input(urls) as never })).request_id };
 }
 
 export type State = { state: 'waiting'; place?: number } | { state: 'working' } | { state: 'failed'; why: string } | { state: 'done'; file: string; kind: 'glb' | 'image' };

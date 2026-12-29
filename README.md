@@ -12,7 +12,7 @@ Armour files on the internet are finished meshes, sized to whoever made them. Sc
 | --- | --- |
 | **Discover** | Trending, most popular, new, "built like me", likes, saves, remixes, share links and share pictures |
 | **Body** | Two phone photos, a 3D scan (OBJ, STL, PLY, GLB) or a tape measure. Tape always wins. Each value shows where it came from |
-| **AI designer** | Describe an idea or show a picture. Claude writes a full suit, plate by plate, while you watch. Change it with words, go back to any version, edit every shape |
+| **AI designer** | Describe an idea in words. Claude writes a full suit, plate by plate, while you watch. Change it with words, go back to any version, edit every shape |
 | **Sculpt** | Mark pieces in photos from several sides, have Tripo H3.5 or Meshy 7.5 sculpt each one, and get it back hollow and carved to your body. Only the pieces you want |
 | **Create** | Bring model files and have them bent to your body, draw your own plates, or change a finished suit. All three mix in one suit |
 | **Shape** | 18 kinds of plate in 5 styles plus blank ones, mixed per piece, crests, volume, detail, wall thickness |
@@ -29,9 +29,9 @@ Armour files on the internet are finished meshes, sized to whoever made them. Sc
 
 ## Make your own
 
-**With AI.** Type what you have in mind, add a picture if you like, and watch the plates arrive. The AI does not make a 3D model or a picture. It writes a recipe: which plates, which outlines, which shapes in millimetres on the pattern of each plate, which colours. That is why the result fits, is closed, can be cut and joined like everything else here, and stays editable. "Look at it and improve it" sends a front, back and face view of the result back to the AI, so it can see its own work.
+**With AI.** Type what you have in mind and watch the plates arrive. The AI does not make a 3D model or a picture. It writes a recipe: which plates, which outlines, which shapes in millimetres on the pattern of each plate, which colours. That is why the result fits, is closed, can be cut and joined like everything else here, and stays editable. "Look at it and improve it" sends a front, back and face view of the result back to the AI, so it can see its own work.
 
-It is told to design something new. A picture of a known character only gives mood and material, and a sketch of your own is followed closely. Everything it writes passes the same check as a share code from a stranger.
+It is told to design something new. Pictures go to the sculpt route, because plates cannot copy one. Everything it writes passes the same check as a share code from a stranger.
 
 **From files.** Drop in STL, OBJ, 3MF, PLY or GLB. The file name says which piece it is, or you pick it. Suitwright finds the right way up out of 24 positions and the unit, lays the file against a blank plate of the same kind and moves its inside to your skin plus padding. The outside follows by the same amount, so walls and details keep their size. Then it is cut, joined and engraved like any other plate. One side can be mirrored to the other. Paint areas by clicking them.
 
@@ -45,6 +45,8 @@ It is told to design something new. A picture of a known character only gives mo
 2. Per piece, an image model (Nano Banana Pro) draws it alone from four sides, on a plain ground. You check those before you pay for a sculpt, because whatever is wrong there ends up in 3D. Your own photos work too.
 3. Tripo H3.5 (default) or Meshy 7.5 sculpts it, up to two million triangles with colours.
 4. A generator delivers a solid lump in no particular size. Suitwright seats it on your body, takes out the body and the padding, hollows whatever is thicker than the wall, closes thin spots from the inside and keeps the outside untouched. Then you move it, resize it, choose the wall, cut eye openings, and it goes to cutting, joints and price like any other plate.
+
+Inside Claude the page uses the viewer's own fal connector (`src/sculpt/fal.ts`): no key, no server. It cannot fetch the finished file there, so you save the model and open it yourself. One picture, or a pose with a weapon, can be drawn again first: upright, arms free, front and back. With a front and a back but no side, Meshy gets the job, because Tripo would ignore the back.
 
 No generator connected? The same screen saves the cropped pictures, you sculpt them on the generator's own site and bring the file back. "Try the example" shows step 4 with three sculpts of our own.
 
@@ -136,6 +138,8 @@ Only recipes, names and the maker's height are stored. Proportions are added whe
 ## Good to know
 
 - **AI designs differ in quality.** The files are always closed and in range, but taste is another matter. Eyes and vents can end up in odd places, so look at the helmet before you print, and use the change box.
+- **The fal connector inside Claude was never called for real.** It follows fal's published description and is tested against a stand-in that answers in those shapes. The first real run may need a fix.
+- **The plate designer works from words only.** It arranges plates and cannot copy a picture, so pictures go to the sculpt route.
 - **The sculpt route was built without a real sculpt.** The connection to fal.ai follows its documentation and is tested against a stand-in. Carving is tested on sculpts we computed ourselves: helmets, shoulders, arms, chests, shins and knees with spikes, relief and holes in the mesh. Expect surprises with the first real ones, and look at the inside before you print.
 - Whole characters were tested on figures of our own and on several downloaded game characters, with and without a skeleton. Print shapes are built from cells of roughly 1.1 to 1.7 mm on a computer and up to 2.2 mm on a phone, then refined to about 1 mm. Relief narrower than that is lost. Heights from pictures are an estimate: the slider for relief makes them stronger or weaker.
 - A full suit in full detail takes minutes to calculate and a lot of memory. Use a computer for that, a phone for looking and planning.

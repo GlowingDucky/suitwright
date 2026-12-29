@@ -7,6 +7,7 @@ import { cfg, type FileRef, isOn, PART_IDS, type PartId } from '../engine/recipe
 import { isLump, TUBE } from '../engine/wear';
 import { keepRaw, seat, sortOut, takeFile, useFiles } from '../files';
 import { skinOf } from '../engine/skins';
+import { addPics } from '../sculpt/board';
 import { adjust, bare, carve, type From, halve, seatLump, sourceOf } from '../sculpt/carve';
 import { Shapes } from './Shapes';
 import { tall, useApp } from '../store';
@@ -48,15 +49,15 @@ function Drop({ onFiles, children }: { onFiles: (f: File[]) => void; children: R
 export function Create() {
   const app = useApp(), blank = () => { app.open({ ...bare(), name: 'My design', parts: {} }); go('studio-draw'); };
   const R: [string, string, string, string, () => void][] = [
-    ['sculpt', 'Sculpt it from pictures', 'For horns, scars, folds and battered metal. Mark the pieces in photos from several sides. A 3D generator sculpts each one with real depth, then it is carved hollow to your body.', 'Add pictures', () => go('create-sculpt')],
-    ['files', 'Bring model files', 'Downloaded, bought or modelled yourself. They are bent to your body, cut for your printer and get joints. A whole rigged character is taken apart into pieces first.', 'Add files', () => go('create-files')],
+    ['files', 'Bring a 3D model', 'The best result for a character you know. A zip from a model site works as it is: the character is taken apart into pieces that fit you, hollow and with joints.', 'Add files', () => go('create-files')],
     ['draw', 'Draw your own plates', 'Start with smooth armour that already fits. Draw panels, holes and logos on a flat pattern, or trace a picture. The suit changes while you draw.', 'Start with blank plates', blank],
     ['remix', 'Change a finished suit', 'Pick one from the community, swap the style of any piece, recolour it, age it and add your own shapes on top.', 'Pick a suit', () => { go('discover'); setTimeout(() => document.getElementById('suits')?.scrollIntoView(), 120); }],
   ];
   return (
     <div className="create">
       <section className="wrap"><h1>Make your own</h1>
-        <div className="ai-row"><div><h2>Describe it, or show a picture</h2><p>AI lays out every plate, draws the details and picks the colours while you watch. The result is clean plate armour on your body: you can redraw it, cut it and print it. For the depth of a sculpture, <a href="#create-sculpt">sculpt from pictures</a>.</p><Prompt onStart={() => go('create-ai')} /></div><div className="ai-pic">{pic('ai') && <img src={pic('ai')} alt="Example suit for the words lighthouse keeper in a storm" />}</div></div>
+        <div className="ai-row"><div><h2>From pictures of a character</h2><p>A 3D generator makes a real model of them, with depth, scars and worn metal. Suitwright puts it on your body, makes it hollow and cuts it for your printer. A character sheet with front and back works best. One picture works too, with a guessed back.</p><div className="row"><label className="btn main big"><Icon n="pic" />Add pictures<input type="file" hidden multiple accept="image/*" onChange={(e) => { const l = [...(e.target.files ?? [])]; e.target.value = ''; if (l.length) { go('create-sculpt'); void addPics(l); } }} /></label><button className="btn" onClick={() => go('create-sculpt')}>See an example first</button></div></div><div className="ai-pic">{pic('sculpt') && <img src={pic('sculpt')} alt="A sculpted helmet, shoulder and forearm on a body" />}</div></div>
+        <div className="ai-row"><div><h2>New armour from words</h2><p>AI lays out every plate, draws the details and picks the colours while you watch. The result is clean plate armour of its own, not a copy of a character.</p><Prompt onStart={() => go('create-ai')} /></div><div className="ai-pic">{pic('ai') && <img src={pic('ai')} alt="Example suit for the words lighthouse keeper in a storm" />}</div></div>
         <h2 className="or">Or build it yourself</h2><p className="lead">These mix: a helmet from a file, your own chest plate and shins from the community can be one suit.</p>
         <div className="routes">{R.map(([id, h, t, a, f]) => <article key={id}><div className="route-pic">{pic(id) && <img src={pic(id)} alt="" />}</div><h2>{h}</h2><p>{t}</p><button className="btn" onClick={f}>{a}</button></article>)}</div></section>
       <Known />

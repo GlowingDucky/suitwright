@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
-import { addPictures, askText, change, dropPicture, look, paste, pick, start, stop, useAi, type Version } from '../ai/designer';
+import { askText, change, look, paste, pick, start, stop, useAi, type Version } from '../ai/designer';
 import { AI_PIECES } from '../ai/lines';
+import { addPics } from '../sculpt/board';
 import { LIMITS } from '../ai/connect';
 import { PARTS } from '../engine/parts';
 import { isOn } from '../engine/recipe';
@@ -17,24 +18,21 @@ const TWEAKS: [string, string][] = [['Look at it and improve it', ''], ['More fa
 
 /** Idea in, armour out. Used on the Create page and on the AI page itself. */
 export function Prompt({ again, onStart }: { again?: boolean; onStart?: () => void }) {
-  const { ai, words, follow, pictures, only, busy } = useAi(), [bad, setBad] = useState(false), [some, setSome] = useState(only.length > 0), pic = pictures.length > 0, empty = !words.trim() && !pic;
+  const { ai, words, only, busy } = useAi(), [some, setSome] = useState(only.length > 0), empty = !words.trim();
   useEffect(look, []);
-  const load = async (l: File[]) => { if (l.length) setBad(!(await addPictures(l))); }, images = (l: FileList) => [...l].filter((q) => q.type.startsWith('image/'));
+  const load = async (l: File[]) => { if (!l.length) return; go('create-sculpt'); await addPics(l); }, images = (l: FileList) => [...l].filter((q) => q.type.startsWith('image/'));
   const send = () => { if (empty || busy || !ai || (some && !only.length)) return; onStart?.(); start(); };
   return (
     <form className="ask" onSubmit={(e) => { e.preventDefault(); send(); }} onPaste={(e) => { const l = images(e.clipboardData.files); if (l.length) { e.preventDefault(); void load(l); } }} onDragOver={(e) => e.preventDefault()} onDrop={(e) => { const l = images(e.dataTransfer.files); if (l.length) { e.preventDefault(); void load(l); } }}>
       <label className="field" htmlFor="ai-words">What should it look like?</label>
       <textarea id="ai-words" rows={3} maxLength={LIMITS.words} value={words} placeholder="Who wears it, what is it made of, what mood does it have?" onChange={(e) => useAi.setState({ words: e.target.value })} onKeyDown={(e) => { if (e.key === 'Enter' && (e.ctrlKey || e.metaKey)) { e.preventDefault(); send(); } }} />
       {empty && <div className="chipset" aria-label="Ideas">{IDEAS.map((t) => <button type="button" key={t} className="btn small" onClick={() => useAi.setState({ words: t })}>{t}</button>)}</div>}
-      {ai !== null && !(ai && !ai.pictures) && <>
-        <div className="reel">{pictures.map((q, i) => <span key={q.url}><img src={q.url} alt={`Your picture ${i + 1}`} /><button type="button" className="x" aria-label={`Remove picture ${i + 1}`} onClick={() => dropPicture(q.url)}><Icon n="close" s={14} /></button></span>)}{pictures.length < 4 && <label className={pic ? 'more' : 'btn'}><Icon n="pic" />{pic ? <span>Add</span> : 'Add pictures'}<input type="file" multiple hidden accept="image/png,image/jpeg,image/webp" onChange={(e) => { void load([...(e.target.files ?? [])]); e.target.value = ''; }} /></label>}</div>
-        {pic && <div><Seg label="What to do with the pictures" value={follow} options={{ mood: 'Take the mood', close: 'Follow my design' }} onChange={(v) => useAi.setState({ follow: v })} /><p className="note">{follow === 'mood' ? 'Colours, material and feeling. The armour itself is new.' : 'For a sketch or design of your own, also from several sides. The AI keeps to its shapes and colours.'}</p></div>}</>}
+      <p className="note">This makes new plate armour from words. It cannot copy a picture. <label className="link">Have a picture? Sculpt it instead<input type="file" hidden multiple accept="image/*" onChange={(e) => { void load([...(e.target.files ?? [])]); e.target.value = ''; }} /></label></p>
       <Seg label="How much of it" value={some ? 'some' : 'all'} options={{ all: 'Full suit', some: 'Only some pieces' }} onChange={(v) => { setSome(v === 'some'); if (v === 'all') useAi.setState({ only: [] }); }} />
       {some && <div className="chipset" role="group" aria-label="Pieces to design">{AI_PIECES.map((p) => <button type="button" key={p} className="btn small" aria-pressed={only.includes(p)} onClick={() => useAi.setState({ only: only.includes(p) ? only.filter((q) => q !== p) : [...only, p] })}>{PARTS[p].label}</button>)}</div>}
-      {bad && <p className="alert"><Icon n="warn" />This picture cannot be opened. Use a JPG, PNG or WebP.</p>}
       {ai === null ? <ByHand empty={empty} onStart={onStart} /> : <>
         <button className="btn main big" disabled={empty || !!busy || !ai || (some && !only.length)}><Icon n="spark" />{again ? 'Design another set' : 'Design my armour'}</button>
-        <p className="note">{ai?.via === 'server' ? 'Your words and picture go through this site to Claude. Suitwright does not keep them.' : 'Your words and picture go to Claude and count towards your own Claude plan. The first time, Claude asks if that is all right.'} It designs something new. For the real depth of a sculpture, <a href="#create-sculpt">sculpt from pictures</a>.</p></>}
+        <p className="note">{ai?.via === 'server' ? 'Your words go through this site to Claude. Suitwright does not keep them.' : 'Your words go to Claude and count towards your own Claude plan. The first time, Claude asks if that is all right.'}</p></>}
     </form>
   );
 }
