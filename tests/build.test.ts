@@ -4,7 +4,7 @@ import { bridge, inspect, look, makeRoom, planMounts } from '../src/engine/build
 import { rigFor } from '../src/engine/body';
 import { cutPart } from '../src/engine/cut';
 import { heightsOf, sharpen } from '../src/engine/detail';
-import { threeMf } from '../src/engine/export';
+import { stl, threeMf } from '../src/engine/export';
 import { addRaw, prepare } from '../src/engine/import';
 import { kernel } from '../src/engine/kernel';
 import { makeBody } from '../src/engine/measures';
@@ -67,5 +67,12 @@ describe('packs and sheets', () => {
   it('gives a knee more walls than a shoulder, also in the print file', () => {
     const base = { layer: 0.2 as const, walls: 4, infill: 0.15 }, k = settingFor('knee', base, true), s = settingFor('pauldron', base, true); expect(k.walls).toBeGreaterThan(s.walls); expect(settingFor('knee', base, false)).toEqual(base);
     const box = { pos: Float32Array.from([0, 0, 0, 9, 0, 0, 0, 9, 0, 0, 0, 9]), idx: [0, 2, 1, 0, 1, 3, 1, 2, 3, 0, 3, 2], zone: [0, 0, 0, 0] }, z = unzipSync(threeMf([{ name: 'KN-1', ...box, set: k }, { name: 'SH-1', ...box, set: s }], ['#111111', '#222222', '#333333', '#444444'], 't')), x = strFromU8(z['Metadata/Slic3r_PE_model.config']); expect(x).toContain(`key="perimeters" value="${k.walls}"`); expect(x).toContain(`key="perimeters" value="${s.walls}"`); expect(x.match(/<object id="/g)).toHaveLength(2);
+  });
+
+  it('writes an STL that stays closed where two corners share a spot', () => {
+    const cube = (d: number) => [0, 1, 2, 3, 4, 5, 6, 7].flatMap((i) => [(i & 1) + d, ((i >> 1) & 1) + d, (i >> 2) & 1]), f = [0, 2, 1, 1, 2, 3, 4, 5, 6, 5, 7, 6, 0, 1, 4, 1, 5, 4, 2, 6, 3, 3, 6, 7, 0, 4, 2, 2, 4, 6, 1, 3, 5, 3, 7, 5];
+    const b = stl(Float32Array.from([...cube(0), ...cube(1)]), [...f, ...f.map((v) => v + 8)]), d = new DataView(b.buffer, b.byteOffset), use = new Map<string, number>(); // two cubes that touch along one edge
+    for (let i = 0; i < d.getUint32(80, true); i++) { const p = [0, 1, 2].map((k) => [0, 1, 2].map((e) => d.getFloat32(84 + i * 50 + 12 + k * 12 + e * 4, true)).join()); for (let k = 0; k < 3; k++) { const e = [p[k], p[(k + 1) % 3]].sort().join('|'); use.set(e, (use.get(e) ?? 0) + 1); } }
+    expect([...use.values()].every((n) => n === 2)).toBe(true);
   });
 });

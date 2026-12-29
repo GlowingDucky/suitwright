@@ -118,7 +118,7 @@ function passes(rig: Rig, id: PartId): { need: number; what: string } | null {
 }
 export interface Pad { where: string; mm: number }
 export interface Sight { /** Degrees you see to each side, and up and down, with both eyes. */ wide: number; up: number; down: number; /** Share of straight ahead that is open. */ ahead: number; /** Share of directions around mouth and nose that let air through. */ air: number }
-export interface PieceCheck { id: PartId; side: Slot; /** Solid volume in mm3. */ volume: number; /** Wall thickness, typical and at the thinnest twentieth. */ wall: number; thin: number; /** Gap to your skin. */ gap: number; tight: number; on: { how: 'slides' | 'side' | 'halves' | 'straps'; need: number; have: number; what: string }; pads: Pad[]; sight?: Sight }
+export interface PieceCheck { id: PartId; side: Slot; /** Into how many loose parts it falls apart. */ parts: number; /** Solid volume in mm3. */ volume: number; /** Wall thickness, typical and at the thinnest twentieth. */ wall: number; thin: number; /** Gap to your skin. */ gap: number; tight: number; on: { how: 'slides' | 'side' | 'halves' | 'straps'; need: number; have: number; what: string }; pads: Pad[]; sight?: Sight }
 
 /** Measures finished pieces by shooting rays through them. */
 export function inspect(mf: MF, body: Body, r: Recipe, id: PartId, side: Slot): PieceCheck | null {
@@ -137,7 +137,8 @@ export function inspect(mf: MF, body: Body, r: Recipe, id: PartId, side: Slot): 
   const need = passes(rig, id), cut = (side === 'R' && c.fileR ? c.fileR : c.file)?.from?.halves; let on: PieceCheck['on'] = { how: 'straps', need: 0, have: 0, what: '' };
   if (need && rings.length) { const shut = rings.filter((q) => q.open < 75), have = Math.min(...(shut.length ? shut : rings).map((q) => q.have)); on = { how: cut ? 'halves' : !shut.length || shut.length < rings.length * 0.12 ? 'side' : have >= need.need ? 'slides' : 'halves', need: Math.round(need.need), have: Math.round(have), what: need.what }; }
   const foam = [5, 10, 15, 20, 25], pads: Pad[] = [...dirs].map(([where, l]) => ({ where, gap: pc(l, 0.3) })).filter((q) => q.gap >= 6).map((q) => ({ where: q.where, mm: foam.reduce((a, f) => (f <= q.gap + 1 ? f : a), 5) }));
-  const out: PieceCheck = { id, side, volume: m.volume(), wall: pc(walls, 0.5), thin: pc(walls, 0.05), gap: pc(gaps, 0.5), tight: pc(gaps, 0.04), on, pads, ...(id === 'helm' ? { sight: look(m, rig) } : {}) }; m.delete(); return out;
+  const bits = m.decompose(), sizes = bits.map((q) => q.volume()), parts = sizes.filter((v) => v > m.volume() * 0.03).length; for (const q of bits) q.delete();
+  const out: PieceCheck = { id, side, parts, volume: m.volume(), wall: pc(walls, 0.5), thin: pc(walls, 0.05), gap: pc(gaps, 0.5), tight: pc(gaps, 0.04), on, pads, ...(id === 'helm' ? { sight: look(m, rig) } : {}) }; m.delete(); return out;
 }
 /** Tight string around a ring of points. */
 function girth(P: [number, number][]): number {

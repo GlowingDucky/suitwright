@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { rigFor } from '../src/engine/body';
 import { cutPart } from '../src/engine/cut';
-import { boneRole, FIGURE_PARTS, type Frame, guessFrame, type Joint, readRig, roleAt, solidPiece, splitFigure, turned, turnFrame, upright, type V3 } from '../src/engine/figure';
+import { boneRole, cleanCuts, FIGURE_PARTS, type Frame, guessFrame, hangs, type Joint, readRig, refineFrame, roleAt, solidPiece, splitFigure, turned, turnFrame, upright, type V3 } from '../src/engine/figure';
 import { addRaw, bodyKey } from '../src/engine/import';
 import { kernel } from '../src/engine/kernel';
 import { makeBody } from '../src/engine/measures';
@@ -64,4 +64,15 @@ describe('a whole rigged figure', () => {
       for (const p of buildSuit(b, r2, 5, [id])) { const k = cutPart(mf, p, { bed: [256, 256, 256], joint: 'pin', tol: 0.2, label: true, ...(id === 'helm' ? { halves: rig.seg.helm.at(rig.headH / 2).cz } : {}) }); expect(k.problem, id).toBeUndefined(); if (id === 'helm') expect(k.pieces.length).toBeGreaterThan(1); for (const x of k.pieces) expect(openEdges(x.solid), x.code).toBe(0); } expect(PARTS[id]).toBeDefined();
     }
   }, 240000);
+  it('cuts skins that run over a joint along a clean line', () => {
+    const { P, R, q, F } = stand('studio'), code = P.codes(R.role, R.side), n = code.length, g = cleanCuts({ pos: q, nrm: new Float32Array(n * 9).fill(0.5), uv: new Float32Array(n * 6), code, layer: new Uint8Array(n) }, F), area = (p: Float32Array) => { let a = 0; for (let i = 0; i < p.length; i += 9) { const u = [0, 1, 2].map((k) => p[i + 3 + k] - p[i + k]), v = [0, 1, 2].map((k) => p[i + 6 + k] - p[i + k]); a += Math.hypot(u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]); } return a; };
+    expect(g.code.length).toBeGreaterThan(n); expect(g.pos).toHaveLength(g.code.length * 9); expect(g.uv).toHaveLength(g.code.length * 6); expect(area(g.pos) / area(q)).toBeCloseTo(1, 3);
+    const y = F.hip[1] + (F.neck[1] - F.hip[1]) * 0.44; let across = 0; for (let i = 0; i < g.code.length; i++) { if (g.code[i] >> 1 !== 2) continue; const l = [1, 4, 7].map((k) => g.pos[i * 9 + k]); if (Math.min(...l) < y - 0.2 && Math.max(...l) > y + 0.2) across++; } expect(across).toBe(0);
+  }, 60000);
+  it('leaves out a cape, and no armour', () => {
+    const { P, R, q, F } = stand('studio'), code = P.codes(R.role, R.side), n = code.length, shell = new Int32Array(n); splitFigure(q, code, new Uint8Array(n), F, shell); expect(hangs(q, shell, code, F)).toEqual([]);
+    const cape: number[] = [], z = Math.min(F.hip[2], F.neck[2]) - 380, y0 = F.hip[1] - 600, y1 = F.neck[1] - 60; for (let i = 0; i < 10; i++) for (let j = 0; j < 20; j++) { const x = (a: number) => -300 + a * 60, y = (b: number) => y0 + ((y1 - y0) * b) / 20; cape.push(x(i), y(j), z, x(i + 1), y(j), z, x(i + 1), y(j + 1), z, x(i), y(j), z, x(i + 1), y(j + 1), z, x(i), y(j + 1), z); }
+    const all = new Float32Array(q.length + cape.length); all.set(q); all.set(cape, q.length); const c2 = new Uint8Array(all.length / 9).fill(4); c2.set(code); const s2 = new Int32Array(c2.length); splitFigure(all, c2, new Uint8Array(c2.length), F, s2); const out = hangs(all, s2, c2, F); expect(out).toEqual([s2[c2.length - 1]]);
+  }, 60000);
+  it('finds the joints of a figure without a skeleton', () => { const { q, F } = stand('mixamo', { raise: 28 }), g = refineFrame(q, guessFrame(q)), d = (a: V3, b: V3) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]); for (const s of ['L', 'R'] as const) { expect(d(g.arm[s][1], F.arm[s][1]), `elbow ${s}`).toBeLessThan(110); expect(d(g.leg[s][1], F.leg[s][1]), `knee ${s}`).toBeLessThan(110); expect(d(g.leg[s][2], F.leg[s][2]), `ankle ${s}`).toBeLessThan(90); } }, 60000);
 });

@@ -186,11 +186,12 @@ export function wearable(mf: MF, rig: Rig, r: Recipe, id: PartId, raw: Raw, seat
     const layer = t(t(t(more.intersect(band)).intersect(wide)).subtract(core)), skin = t(layer.asOriginal()); if (skin.volume() > 1) { mend = skin.originalID(); cut = t(cut.add(skin)); }
   }
   if (pit) { t(pit); const holes = pit.decompose(); for (const q of holes) { t(q); const touch = t(q.intersect(core)); if (touch.volume() > Math.min(400, q.volume() * 0.02)) cut = t(cut.subtract(q)); } } // a pocket that does not reach the inside stays solid, or it would trap support
-  let eyes = o.eyes; if (id === 'helm' && o.open && !eyes && look(cut, rig).ahead < 0.25) eyes = { two: true, y: 0, h: 20, w: 46 }; if (id === 'helm' && eyes) cut = t(cut.subtract(t(eyeHoles(mf, rig, plate, eyes))));
+  let eyes = o.eyes; if (id === 'helm' && o.open && !eyes && look(cut, rig).ahead < 0.25) eyes = { two: true, y: -2, h: 26, w: 50 }; if (id === 'helm' && eyes) cut = t(cut.subtract(t(eyeHoles(mf, rig, plate, eyes))));
   const parts = cut.decompose().map(t), vol = parts.map((m) => m.volume()), total = vol.reduce((a, v) => a + v, 0); if (!(total > 500)) throw new Error('Nothing is left of this piece at this size. Make it larger.');
   const most = Math.max(...vol), keep = parts.filter((_, i) => vol[i] > most * 0.02 && vol[i] > 60), whole = keep.length > 1 ? t(mf.Manifold.union(keep)) : keep[0], out = o.tidy ? t(whole.simplify(o.tidy)) : whole, g = out.getMesh(), tri = plainPos(g);
   const rgb = raw.rgb ? tint(p, raw.rgb, tri, mend < 0 ? undefined : pointsOf(g, mend)) : undefined, nr = prepare(newId, name, tri, g.triVerts, rgb), c = mid(boxOf(tri)), m0 = mid(boxOf(plate.pos));
-  let narrow = false; if (id === 'helm' && o.open) { const bx = out.boundingBox(), way = t(bodyCore(mf, rig, id, padOf(r, id, 0) * 0.4, { lo: [...bx.min] as V3, hi: [...bx.max] as V3 })); narrow = t(out.intersect(way)).volume() > 1500; }
+  let narrow = false; if (id === 'helm' && o.open && out.boundingBox().min[2] < -rig.headH * 0.2) { const bx = out.boundingBox(), // a mask that leaves the back free needs no opening
+      way = t(bodyCore(mf, rig, id, padOf(r, id, 0) * 0.4, { lo: [...bx.min] as V3, hi: [...bx.max] as V3 })); narrow = t(out.intersect(way)).volume() > 1500; }
   for (const m of old) m.delete();
   return { raw: nr, ...(eyes && !o.eyes ? { eyes } : {}), pos: c.map((v, k) => v - m0[k]) as V3, size: seat.size, report: { rebuilt, pierced, pokes: pierced > (TUBE[id] ? 0.02 : 0.08), narrow, crumbs: parts.length - keep.length, grams: Math.round(total * 1.24e-3) } };
 }
