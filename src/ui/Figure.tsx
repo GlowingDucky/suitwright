@@ -4,7 +4,7 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { create } from 'zustand';
 import { rigFor } from '../engine/body';
 import { ask } from '../engine/client';
-import { FIGURE_PARTS, hangs, ROLES } from '../engine/figure';
+import { FIGURE_PARTS, hangs, ROLES, scraps } from '../engine/figure';
 import { bodyKey, type Raw } from '../engine/import';
 import { activeParts, PARTS } from '../engine/parts';
 import { wallFor } from '../engine/setting';
@@ -38,18 +38,18 @@ const isOut = (s: Pick<S, 'out'>, c: number) => s.out.includes(FIGURE_PARTS[c >>
 
 /** Puts the chosen pieces on the wearer as they are: the same triangles and materials, sized and placed for this body. */
 function wearIt() {
-  const s = get(), { fig, part } = s; if (!fig || !part) return; const app = useApp.getState(), body = app.body(), arm = ROLES.indexOf('upper'), lists = new Map<number, number[]>();
-  for (let i = 0; i < part.length; i++) if (!s.off.includes(fig.layer[i]) && !isOut(s, part[i]) && !s.gone.has(s.shell![i]) && !s.hide.includes(fig.swatch[i])) { const l = lists.get(part[i]); if (l) l.push(i); else lists.set(part[i], [i]); }
+  const s = get(), { fig } = s; if (!fig || !s.part) return; const wears = (i: number) => !s.off.includes(fig.layer[i]) && !isOut(s, s.part![i]) && !s.gone.has(s.shell![i]) && !s.hide.includes(fig.swatch[i]), part = scraps(fig.pos, s.part, wears, fig.frame); const app = useApp.getState(), body = app.body(), arm = ROLES.indexOf('upper'), lists = new Map<number, number[]>();
+  for (let i = 0; i < part.length; i++) if (wears(i)) { const l = lists.get(part[i]); if (l) l.push(i); else lists.set(part[i], [i]); }
   const todo = [...lists].filter(([, l]) => l.length > 40).sort((a, b) => a[0] - b[0]); if (!todo.length) return; const skins: Skin[] = [], mats = new Set<number>(), parts = { ...bare().parts }, key = bodyKey(rigFor(body));
-  // How tall the head of the figure is, hair and hood aside.
-  const ys: number[] = [], hr = ROLES.indexOf('head'), soft = fig.layers.map((l) => /hair|hood|cloth|cape|horn|ear/i.test(l.name)); for (let i = 0; i < part.length; i++) if (fig.code[i] >> 1 === hr && !soft[fig.layer[i]]) ys.push(fig.pos[i * 9 + 1]); ys.sort((a, b) => a - b); const tall = ys.length > 60 ? [ys[Math.floor(ys.length * 0.01)], ys[Math.floor(ys.length * 0.99)]] as [number, number] : undefined;
+  // How tall the head of the figure is, hair and hood aside. Measured down the middle of the face, because long hair hangs beside it.
+  const F = fig.frame, strip = Math.abs(F.arm.L[0][0] - F.arm.R[0][0]) * 0.05, ys: number[] = [], hr = ROLES.indexOf('head'), soft = fig.layers.map((l) => /hair|hood|cloth|cape|horn|ear/i.test(l.name)); for (let i = 0; i < part.length; i++) if (fig.code[i] >> 1 === hr && !soft[fig.layer[i]]) for (let e = 0; e < 9; e += 3) if (Math.abs(fig.pos[i * 9 + e] - F.head[0]) < strip && fig.pos[i * 9 + e + 1] > F.neck[1]) ys.push(fig.pos[i * 9 + e + 1]); ys.sort((a, b) => a - b); const tall = ys.length > 60 ? [ys[Math.floor(ys.length * 0.01)], ys[Math.floor(ys.length * 0.99)]] as [number, number] : undefined;
   for (const [c, l] of todo) {
     const id = FIGURE_PARTS[c >> 1], side = c & 1 ? 'R' as const : 'L' as const, pair = c & 1 ? lists.has(c ^ 1) && lists.get(c ^ 1)!.length > 40 : false, n = l.length; l.sort((a, b) => fig.layer[a] - fig.layer[b]);
     const pos = new Float32Array(n * 9), nrm = new Float32Array(n * 9), uv = new Float32Array(n * 6), groups: Skin['groups'] = []; let hang = 0;
     l.forEach((t, j) => { pos.set(fig.pos.subarray(t * 9, t * 9 + 9), j * 9); nrm.set(fig.nrm.subarray(t * 9, t * 9 + 9), j * 9); uv.set(fig.uv.subarray(t * 6, t * 6 + 6), j * 6); if (fig.code[t] >> 1 === arm) hang++; const m = fig.layers[fig.layer[t]].mat, g = groups[groups.length - 1]; mats.add(fig.layer[t]); if (g?.mat === m) g.count += 3; else groups.push({ start: j * 3, count: 3, mat: m }); });
     const skin: Skin = { ...(id === 'helm' && tall ? { head: tall } : {}), id: hex(), name: `${label(c)}, ${fig.name}`.slice(0, 80), part: id, side, turn: hang / n, frame: fig.frame, pos, nrm, uv, groups }; skins.push(skin);
     const f: FileRef = { id: skin.id, name: skin.name, rot: 0, unit: 1, size: 1, pos: [0, 0, 0], flip: false, madeFor: Math.round(body.m.height), follow: 1, from: { id: skin.id, name: skin.name, rot: 0, size: 1, pos: [0, 0, 0], flip: false, room: 0, wall: wallFor(id), open: true, look: true, body: key } };
-    parts[id] = { ...parts[id]!, on: true, [pair ? 'fileR' : 'file']: f };
+    parts[id] = { ...parts[id]!, on: true, ...(PARTS[id].lr && (lists.get(c ^ 1)?.length ?? 0) <= 40 ? { one: side } : {}), [pair ? 'fileR' : 'file']: f };
   }
   if (activeParts(app.recipe).length) app.keep(); app.open({ ...bare(), name: fig.name, parts, colors: { ...bare().colors, primary: '#9a9f9c', secondary: '#6d7371', trim: '#c9cdca' } });
   keepSkins(skins, [...mats].map((i) => getSkinMat(fig.layers[i].mat)).filter((m) => !!m)); go('create-files');

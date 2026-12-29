@@ -449,6 +449,7 @@ export function buildSuit(body: Body, r: Recipe, spacing = 8, only?: PartId[]): 
     if (old) { keep.delete(key); keep.set(key, old); out.push(...old); continue; }
     const solid = buildPart(rig, r, id, spacing), other = d.lr && c.fileR ? buildPart(rig, r, id, spacing, true) : solid;
     const l: Built[] = !d.lr ? [{ key: id, id, side: 'C', bone: d.bone, solid }] : [{ key: id + 'L', id, side: 'L', bone: d.bone + 'L', solid }, { key: id + 'R', id, side: 'R', bone: d.bone + 'R', solid: mirror(other) }];
+    if (c.one && !c.fileR && d.lr) l.splice(c.one === 'L' ? 1 : 0, 1);
     if (key) { if (c.file) for (const k of [...keep.keys()]) if (k.startsWith(`["${id}",[${spacing},`)) keep.delete(k); keep.set(key, l); if (keep.size > 90) keep.delete(keep.keys().next().value!); }
     out.push(...l);
   }

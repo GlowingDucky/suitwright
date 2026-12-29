@@ -2,7 +2,7 @@ import { readFileSync } from 'node:fs';
 import { beforeAll, describe, expect, it } from 'vitest';
 import { rigFor } from '../src/engine/body';
 import { cutPart } from '../src/engine/cut';
-import { boneRole, cleanCuts, FIGURE_PARTS, type Frame, guessFrame, hangs, type Joint, readRig, refineFrame, roleAt, solidPiece, splitFigure, turned, turnFrame, upright, type V3 } from '../src/engine/figure';
+import { boneRole, cleanCuts, FIGURE_PARTS, type Frame, guessFrame, hangs, type Joint, readRig, refineFrame, roleAt, scraps, solidPiece, splitFigure, turned, turnFrame, upright, type V3 } from '../src/engine/figure';
 import { addRaw, bodyKey } from '../src/engine/import';
 import { kernel } from '../src/engine/kernel';
 import { makeBody } from '../src/engine/measures';
@@ -75,4 +75,12 @@ describe('a whole rigged figure', () => {
     const all = new Float32Array(q.length + cape.length); all.set(q); all.set(cape, q.length); const c2 = new Uint8Array(all.length / 9).fill(4); c2.set(code); const s2 = new Int32Array(c2.length); splitFigure(all, c2, new Uint8Array(c2.length), F, s2); const out = hangs(all, s2, c2, F); expect(out).toEqual([s2[c2.length - 1]]);
   }, 60000);
   it('finds the joints of a figure without a skeleton', () => { const { q, F } = stand('mixamo', { raise: 28 }), g = refineFrame(q, guessFrame(q)), d = (a: V3, b: V3) => Math.hypot(a[0] - b[0], a[1] - b[1], a[2] - b[2]); for (const s of ['L', 'R'] as const) { expect(d(g.arm[s][1], F.arm[s][1]), `elbow ${s}`).toBeLessThan(110); expect(d(g.leg[s][1], F.leg[s][1]), `knee ${s}`).toBeLessThan(110); expect(d(g.leg[s][2], F.leg[s][2]), `ankle ${s}`).toBeLessThan(90); } }, 60000);
+  it('does not take a strap beside the neck for a shoulder plate', () => {
+    const { P, F } = (() => { const q = stand('mixamo', { raise: 70 }); return { P: q.q, F: guessFrame(q.q) }; })(), n = P.length / 9, part = new Uint8Array(n).fill(FIGURE_PARTS.indexOf('back') * 2), me = FIGURE_PARTS.indexOf('pauldron') * 2; part[0] = me; for (let i = 1; i < n; i += 2) part[i] = me + 1;
+    const o = scraps(P, part, () => true, F); expect(['chest', 'back']).toContain(FIGURE_PARTS[o[0] >> 1]); expect(o[1]).toBe(me + 1); expect(part[0]).toBe(me);
+  });
+  it('wears a plate on one side when it only exists there', () => {
+    const one = cleanRecipe({ ...DEFAULT_RECIPE, parts: { pauldron: { on: true, one: 'R' }, chest: { on: true } } })!, l = buildSuit(makeBody({ id: 'o', name: 'o', height: 1780, weight: 76, frame: 'even' }), one, 12);
+    expect(l.filter((b) => b.id === 'pauldron').map((b) => b.side)).toEqual(['R']); expect(bounds(l.find((b) => b.key === 'pauldronR')!.solid.pos)).toBeTruthy();
+  });
 });

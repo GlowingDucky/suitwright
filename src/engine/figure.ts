@@ -167,6 +167,14 @@ export function splitFigure(p: Float32Array, code: Uint8Array, layer: Uint8Array
   return out;
 }
 
+/** A scrap of a strap beside the neck is no shoulder plate. It moves with the trunk, not with the arm, so it goes to the chest and the back. Changes `part` for the triangles that are worn. */
+export function scraps(p: Float32Array, part: Uint8Array, worn: (i: number) => boolean, f: Frame): Uint8Array {
+  const tall = Math.max(1, f.neck[1] - (f.leg.L[2][1] + f.leg.R[2][1]) / 2), sum = [0, 0], own = [at('pauldron', 0), at('pauldron', 1)], out = part.slice();
+  for (let i = 0; i < part.length; i++) { const s = own.indexOf(part[i]); if (s < 0 || !worn(i)) continue; const o = i * 9; sum[s] += len(cross([p[o + 3] - p[o], p[o + 4] - p[o + 1], p[o + 5] - p[o + 2]], [p[o + 6] - p[o], p[o + 7] - p[o + 1], p[o + 8] - p[o + 2]])) / 2; }
+  for (const s of [0, 1]) if (sum[s] > 0 && sum[s] < (tall * tall) / 60) for (let i = 0; i < part.length; i++) if (part[i] === own[s]) { const y = (p[i * 9 + 1] + p[i * 9 + 4] + p[i * 9 + 7]) / 3, z = (p[i * 9 + 2] + p[i * 9 + 5] + p[i * 9 + 8]) / 3; out[i] = at(z > f.hip[2] + (f.neck[2] - f.hip[2]) * clamp((y - f.hip[1]) / (f.neck[1] - f.hip[1]), 0, 1) ? 'chest' : 'back', 0); }
+  return out;
+}
+
 /** Loose parts that hang down away from the legs or the back, the way skirts, capes and tabards do. */
 export function hangs(p: Float32Array, shell: Int32Array, code: Uint8Array, f: Frame): number[] {
   const n = shell.length, sum = new Map<number, [number, number, number, number]>(), hip = f.hip[1], tall = f.neck[1] - (f.leg.L[2][1] + f.leg.R[2][1]) / 2, line = (c: Chain, y: number): V3 => { for (let i = 0; i < 3; i++) if (y >= c[i + 1][1] || i === 2) { const t = clamp((c[i][1] - y) / Math.max(1, c[i][1] - c[i + 1][1]), 0, 1); return add(c[i], mul(sub(c[i + 1], c[i]), t)); } return c[3]; };
@@ -230,12 +238,13 @@ function settle(rig: Rig, r: Recipe, id: PartId, p: Float32Array, head?: [number
   const shift = (d: V3) => { for (let i = 0; i < p.length; i++) p[i] += d[i % 3]; off = add(off, d); };
   // A mask covers only the face. It is placed by the face, not by the crown it does not have.
   let mask = false; if (helm) { const seen = new Uint8Array(36), c = rig.seg.head.at(H * 0.5); for (let i = 0; i < p.length; i += jump) if (p[i + 1] > H * 0.15 && p[i + 1] < H * 0.8 && Math.hypot(p[i] - c.cx, p[i + 2] - c.cz) > H * 0.2) seen[Math.floor(((Math.atan2(p[i] - c.cx, p[i + 2] - c.cz) / Math.PI + 1) / 2) * 35.99)] = 1; mask = seen.reduce((a, v) => a + v, 0) < 23; }
-  if (mask) {
+  const byFace = () => {
     if (head) { const k = clamp(H / Math.max(60, head[1] - head[0]), 0.85, 1.3); scale(k); shift([0, H / 2 - (mid[1] + ((head[0] + head[1]) / 2 - mid[1]) * k), 0]); }
     const gap: number[] = []; for (let i = 0; i < p.length; i += jump) if (p[i + 1] > H * 0.1 && p[i + 1] < H * 0.8 && Math.abs(p[i]) < H * 0.22) { const c = rig.seg.head.at(p[i + 1]), th = Math.atan2(p[i] - c.cx, p[i + 2] - c.cz); if (Math.abs(th) < 0.7) { const k = rig.seg.head.point(p[i + 1], th); gap.push(p[i + 2] - k[2]); } }
     if (gap.length > 20) { gap.sort((a, b) => a - b); shift([0, 0, clamp(9 - gap[Math.floor(gap.length * 0.12)], -80, 80)]); }
-    return { k: size, round: false, move: (v) => add(mul(v, size), off), move2: (v) => v };
-  }
+    return { k: size, round: false, move: (v: V3): V3 => add(mul(v, size), off), move2: (v: V3): V3 => v };
+  };
+  if (mask) return byFace(); const first = helm && head ? p.slice() : null;
   for (let turn = 0; turn < 12; turn++) {
     if (helm) { // the shell above the crown, spikes and crests aside, sits just over the padding
       const tops = new Map<number, number>(); for (let i = 0; i < p.length; i += jump) if (Math.hypot(p[i], p[i + 2]) < H * 0.24) { const k = Math.round(p[i] / 9) * 100 + Math.round(p[i + 2] / 9); if (!((tops.get(k) ?? -1e9) >= p[i + 1])) tops.set(k, p[i + 1]); }
@@ -253,6 +262,8 @@ function settle(rig: Rig, r: Recipe, id: PartId, p: Float32Array, head?: [number
     if (tube && !helm && tube !== 'torso' && turn < 5 && ring.every((l) => l.length > 5)) { const m = ring.map((l) => by(l, 0.5)), dx = clamp((m[2] - m[3]) / 2, -14, 14), dz = clamp((m[1] - m[0]) / 2, -14, 14); if (Math.hypot(dx, dz) > 1.5 && Math.hypot(off[0], off[2]) < 60) { shift([dx, 0, dz]); continue; } }
     if (tight < -0.8 && size < most) scale(Math.min(most / size, 1 + clamp(-tight / mean, 0.008, 0.1))); else if (tube && !helm && half > 45 && tight > 8 && size > 0.8) scale(1 - clamp(Math.min(half - 42, tight - 6) / mean, 0.008, 0.08)); else if (!helm || turn > 3) break;
   }
+  // A face under a loose hood gives the search above nothing to hold on to. When the head ends up far from yours, the face decides.
+  if (first && head && Math.abs(((head[0] + head[1]) / 2) * size + off[1] - H / 2) > H * 0.2) { p.set(first); size = 1; off = [0, 0, 0]; return byFace(); }
   if (id === 'boot') { // your own shoe has to go in, heel to toe
     const F = rig.body.m.foot; let lo = 1e9, hi = -1e9, w = 0; for (let i = 0; i < p.length; i += 3) { w = Math.max(w, Math.abs(p[i])); if (p[i + 2] < -rig.joint.ankleY + 34) continue; lo = Math.min(lo, p[i + 1]); hi = Math.max(hi, p[i + 1]); } if (hi < lo) { lo = -F * 0.735; hi = F * 0.27; } // measured above the sole, where the toes are
     const k = clamp((F * 1.005 + 16) / Math.max(1, hi - lo), 1, 1.45), kx = clamp(Math.max((F * 0.19 + 6) / Math.max(1, w), 1 + (k - 1) * 0.7), 1, 1.4), toe = -F * 0.735 - 8 - lo * k, heel = F * 0.27 + 8 - hi * k, dy = toe < 0 && heel <= toe ? toe : heel > 0 && toe >= heel ? heel : toe < 0 || heel > 0 ? (toe + heel) / 2 : 0;

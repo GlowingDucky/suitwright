@@ -7,7 +7,7 @@ import { rigFor } from '../engine/body';
 import { PARTS } from '../engine/parts';
 import { MATERIALS, printerOf } from '../engine/printers';
 import { settingFor, whyFor } from '../engine/setting';
-import type { PartId } from '../engine/recipe';
+import { cfg, type PartId } from '../engine/recipe';
 import { online, requestPrint } from '../api';
 import { shareCard } from '../three/thumbs';
 import { hrs, kg, money, type Stage4, tall, useApp, whose } from '../store';
@@ -32,7 +32,7 @@ export function Print() {
   const used = shops.filter((s) => ids.some((id) => plan.assign[id] === s.id)), quotes = used.map((s) => ({ s, q: quote(s, pieces.filter((p) => plan.assign[p.part] === s.id), mat, plan.set, plan.finish) }));
   const outside = quotes.reduce((a, x) => a + x.q.total, 0), days = schedule(homeP.map((p) => est.get(p.code)!.hours), machines), area = pieces.reduce((a, p) => a + p.area, 0) / 2 / 1e6;
   const M = (v: number) => money(v, rates.currency), assign = (l: PartId[], to: string) => setPlan({ assign: { ...plan.assign, ...Object.fromEntries(l.map((p) => [p, to])) } });
-  const target = used[0]?.id ?? shops[0]?.id ?? '', cutsOf = (id: PartId) => cuts.filter((c) => c.part === id), count = (id: PartId) => cutsOf(id).reduce((a, c) => a + c.pieces.length, 0) / (PARTS[id].lr ? 2 : 1);
+  const target = used[0]?.id ?? shops[0]?.id ?? '', cutsOf = (id: PartId) => cuts.filter((c) => c.part === id), count = (id: PartId) => cutsOf(id).reduce((a, c) => a + c.pieces.length, 0) / (PARTS[id].lr && !cfg(recipe, id).one ? 2 : 1);
   const doneN = pieces.filter((p) => (plan.done[p.code] ?? 0) >= 1).length;
 
   // Planning back from the event: post-processing is the part people forget.
@@ -68,7 +68,7 @@ export function Print() {
           <div className="row"><button className="btn small" onClick={() => assign(ids, '')}>All at home</button><button className="btn small" disabled={!target || busy} onClick={() => assign(ids.filter((p) => p !== 'crest' && count(p) > 1), target)}>Send out what needs seams</button><button className="btn small" disabled={!target} onClick={() => assign(ids, target)}>Send everything out</button></div>
           <ul className="plist">{ids.map((id) => { const l = cutsOf(id).flatMap((c) => c.pieces), e = sum(l.map((p) => est.get(p.code)!)), s = shopOf(id), ready = l.filter((p) => (plan.done[p.code] ?? 0) >= 1).length; return (
             <li key={id} className={openPart === id ? 'open' : ''}>
-              <button className="pname" aria-expanded={openPart === id} onClick={() => setOpen(openPart === id ? null : id)}><b>{PARTS[id].label}{PARTS[id].lr ? ', pair' : ''}</b><span>{l.length ? `${l.length} ${l.length === 1 ? 'piece' : 'pieces'}, ${kg(e.grams)}, ${hrs(e.hours)}${ready ? `, ${ready} printed` : ''}` : 'cutting'}</span></button>
+              <button className="pname" aria-expanded={openPart === id} onClick={() => setOpen(openPart === id ? null : id)}><b>{PARTS[id].label}{!PARTS[id].lr ? '' : cfg(recipe, id).one ? `, ${cfg(recipe, id).one === 'L' ? 'left' : 'right'} only` : ', pair'}</b><span>{l.length ? `${l.length} ${l.length === 1 ? 'piece' : 'pieces'}, ${kg(e.grams)}, ${hrs(e.hours)}${ready ? `, ${ready} printed` : ''}` : 'cutting'}</span></button>
               <span className="pcost">{s ? '' : l.length ? M(e.total) : ''}</span>
               <select aria-label={`Who prints the ${PARTS[id].label.toLowerCase()}`} id={`as-${id}`} value={s ? s.id : ''} onChange={(ev) => assign([id], ev.target.value)}><option value="">Me</option>{shops.map((x) => <option key={x.id} value={x.id}>{x.name}</option>)}</select>
               {openPart === id && <div className="pieces"><p className="note">{whyFor(id)}</p>{l.map((p) => { const st = plan.done[p.code] ?? 0; return <div key={p.code}><span className="tape">{p.code}</span><span>{p.size.map((x) => Math.round(x)).join(' × ')} mm, {kg(est.get(p.code)!.grams)}, {hrs(est.get(p.code)!.hours)}{p.fits ? '' : ', does not fit'}. {setOf(p.part).walls} walls, {Math.round(setOf(p.part).infill * 100)}% infill</span><select aria-label={`Progress of ${p.code}`} value={st} onChange={(ev) => setPlan({ done: { ...plan.done, [p.code]: +ev.target.value as Stage4 } })}>{STAGES.map((t, i) => <option key={t} value={i}>{t}</option>)}</select></div>; })}</div>}

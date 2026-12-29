@@ -50,6 +50,8 @@ export interface PartCfg {
   room?: number;
   tint?: Partial<Record<Zone, string>>;
   file?: FileRef; fileR?: FileRef;
+  /** Worn on one side only, the way many characters have one shoulder plate. */
+  one?: 'L' | 'R';
   marks?: Mark[];
   /** Outline changes in mm at 7 points along the top and bottom edge. */
   top?: number[]; low?: number[];
@@ -139,7 +141,7 @@ export function cleanRecipe(x: unknown): Recipe | null {
       q.tint = {};
       for (const z of ZONES) if (typeof c.tint[z] === 'string') q.tint[z] = hex(c.tint[z], D.colors[z]);
     }
-    const f = cleanFile(c.file), g = cleanFile(c.fileR); if (f) q.file = f; if (f && g) q.fileR = g;
+    const f = cleanFile(c.file), g = cleanFile(c.fileR); if (f) q.file = f; if (f && g) q.fileR = g; if ((c.one === 'L' || c.one === 'R') && !q.fileR) q.one = c.one;
     if (Array.isArray(c.marks)) { const l = c.marks.slice(0, 64).map(cleanMark).filter((m: Mark | null): m is Mark => !!m); if (l.length) q.marks = l; }
     for (const k of ['top', 'low'] as const) if (Array.isArray(c[k]) && c[k].length === 7) q[k] = c[k].map((v: unknown) => num(v, -80, 80, 0));
     if (p === 'helm' && c.slit === false) q.slit = false;

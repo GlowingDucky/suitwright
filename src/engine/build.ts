@@ -16,11 +16,12 @@ const times = (a: M4, b: M4) => Array.from({ length: 16 }, (_, i) => { const r =
 const boneOf = (id: PartId) => PARTS[id].bone + (PARTS[id].lr ? 'L' : '');
 
 /** Which plate gives way where two of them would cut through each other while you simply stand. The first slides under. */
-const REST: [PartId, PartId][] = [['gorget', 'helm'], ['gorget', 'chest'], ['gorget', 'back'], ['abdomen', 'chest'], ['abdomen', 'back'], ['abdomen', 'belt'], ['chest', 'pauldron'], ['back', 'pauldron'], ['upperarm', 'pauldron'], ['upperarm', 'elbow'], ['forearm', 'elbow'], ['upperarm', 'forearm'], ['hand', 'forearm'], ['tasset', 'belt'], ['thigh', 'belt'], ['thigh', 'tasset'], ['thigh', 'knee'], ['shin', 'knee'], ['thigh', 'shin'], ['boot', 'shin']];
+const REST: [PartId, PartId][] = [['gorget', 'helm'], ['chest', 'helm'], ['back', 'helm'], ['gorget', 'chest'], ['gorget', 'back'], ['abdomen', 'chest'], ['abdomen', 'back'], ['abdomen', 'belt'], ['chest', 'pauldron'], ['back', 'pauldron'], ['upperarm', 'pauldron'], ['upperarm', 'elbow'], ['forearm', 'elbow'], ['upperarm', 'forearm'], ['hand', 'forearm'], ['tasset', 'belt'], ['thigh', 'belt'], ['thigh', 'tasset'], ['thigh', 'knee'], ['shin', 'knee'], ['thigh', 'shin'], ['boot', 'shin']];
 /** Who gives way to whom in a move. `fill` treats the other plate as a solid block, because your body fills it. */
-const GIVE: { move: MoveId; cut: PartId; by: PartId; fill: boolean }[] = [
+const GIVE: { move: MoveId; cut: PartId; by: PartId; fill: boolean; /** Share of the plate that has to stay in this step. */ keep?: number }[] = [
   ...(['chest', 'back', 'gorget'] as const).map((cut) => ({ move: 'raise' as const, cut, by: 'upperarm' as const, fill: true })),
   ...(['gorget', 'helm'] as const).map((by) => ({ move: 'raise' as const, cut: 'pauldron' as const, by, fill: true })), ...(['chest', 'back'] as const).map((by) => ({ move: 'raise' as const, cut: 'pauldron' as const, by, fill: false })),
+  ...(['chest', 'back'] as const).map((cut) => ({ move: 'raise' as const, cut, by: 'pauldron' as const, fill: false, keep: 0.8 })), // only what the shoulder plate itself could not give
   ...(['yaw', 'nod'] as const).flatMap((move) => (['gorget', 'chest', 'back', 'pauldron'] as const).map((cut) => ({ move, cut, by: 'helm' as const, fill: false }))),
   { move: 'hip', cut: 'tasset', by: 'abdomen', fill: true },
 ];
@@ -41,27 +42,28 @@ export function makeRoom(mf: MF, body: Body, r: Recipe, changed: PartId[], say: 
   const whole = (id: PartId, side: Slot): Manifold | null => { try { const m = toManifold(mf, buildPart(rig, r, id, 5, side === 'R' && !!cfg(r, id).fileR)).m; if (!m.isEmpty() && m.status() === 'NoError') return m; m.delete(); } catch { /* not closed, so it cannot be cut */ } return null; };
   const loose = (n: Manifold): Manifold | null => { const parts = n.decompose().map(t), v = parts.map((q) => q.volume()), big = Math.max(0, ...v), keep = parts.filter((_, i) => v[i] > Math.max(250, big * 0.05)); return !keep.length ? null : keep.length > 1 ? t(M.union(keep)) : keep[0]; };
   for (const id of on) for (const side of (PARTS[id].lr ? ['L', 'R'] : ['C']) as Slot[]) {
-    const c = cfg(r, id), f = side === 'R' ? (c.fileR ?? c.file) : c.file; if (side === 'R' && !c.fileR && c.file) continue; // a mirrored pair is cut once
+    const c = cfg(r, id), f = side === 'R' ? (c.fileR ?? c.file) : c.file; if (c.one && !c.fileR ? c.one !== side && PARTS[id].lr : side === 'R' && !c.fileR && c.file) continue; // a mirrored pair is cut once
     const m = whole(id, side); if (!m) continue; const thin = t(m.simplify(0.7)), start = thin.volume(); m.delete(); all.set(id + side, { id, side, thin, tool: null, start, cuts: [] }); if (f?.from) any = true;
   }
   if (!any) { for (const m of bin) m.delete(); return []; }
   const mine = (p: P) => { const c = cfg(r, p.id); return !!(p.side === 'R' ? c.fileR ?? c.file : c.file)?.from; }, flip = [-1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1];
-  const get = (id: PartId, side: Slot) => all.get(id + (PARTS[id].lr ? side : 'C')) ?? (PARTS[id].lr ? all.get(id + 'L') : undefined);
+  const get = (id: PartId, side: Slot) => all.get(id + (PARTS[id].lr ? side : 'C')) ?? (PARTS[id].lr && !cfg(r, id).one ? all.get(id + 'L') : undefined);
   /** A plate in the world of one side of the body. The right side is worked on as if it were a left one. */
   const seen = (m: Manifold, id: PartId, side: Slot) => (side === 'R' && !PARTS[id].lr ? t(m.transform(mat4(flip))) : m), home = (m: Manifold, id: PartId, side: Slot) => (side === 'R' && !PARTS[id].lr ? t(m.transform(mat4(flip))) : m);
   const swollen = (m: Manifold, d: number): Manifold => { const g = m.getMesh(), n = g.vertProperties.length / g.numProp, p = new Float32Array(n * 3), N = new Float32Array(n * 3); for (let i = 0; i < n; i++) for (let k = 0; k < 3; k++) p[i * 3 + k] = g.vertProperties[i * g.numProp + k]; for (let i = 0; i < g.triVerts.length; i += 3) { const [a, b, c] = [0, 1, 2].map((e) => g.triVerts[i + e] * 3), u = [0, 1, 2].map((k) => p[b + k] - p[a + k]) as V3, v = [0, 1, 2].map((k) => p[c + k] - p[a + k]) as V3, x = cross(u, v); for (const q of [a, b, c]) for (let k = 0; k < 3; k++) N[q + k] += x[k]; } for (let i = 0; i < n; i++) { const l = Math.hypot(N[i * 3], N[i * 3 + 1], N[i * 3 + 2]) || 1; for (let k = 0; k < 3; k++) p[i * 3 + k] += (N[i * 3 + k] / l) * d; } try { const o = new M(new mf.Mesh({ numProp: 3, vertProperties: p, triVerts: g.triVerts, mergeFromVert: g.mergeFromVert, mergeToVert: g.mergeToVert })); return t(o); } catch { return m; } };
   /** The plate with everything inside it, slice by slice. */
   const blocks = new Map<string, Manifold>(), block = (p: P): Manifold => { const k = p.id + p.side; let b = blocks.get(k); if (b) return b; const x = p.thin.boundingBox(), lo = x.min[1], hi = x.max[1], n = Math.max(1, Math.round((hi - lo) / 38)), hulls: Manifold[] = []; for (let i = 0; i < n; i++) { const slab = t(t(p.thin.trimByPlane([0, 1, 0], lo + ((hi - lo) * i) / n - 3)).trimByPlane([0, -1, 0], -(lo + ((hi - lo) * (i + 1)) / n + 3))); if (!slab.isEmpty()) hulls.push(t(slab.hull())); } b = hulls.length ? t(t(M.union(hulls)).simplify(1)) : p.thin; blocks.set(k, b); return b; };
+  const lights = new Map<string, Manifold>(), light = (p: P): Manifold => { const k = p.id + p.side; let m = lights.get(k); if (!m) lights.set(k, (m = t(p.thin.simplify(1.5)))); return m; };
   /** Frees every helper shape that is no longer in use. A suit in full detail does not fit in memory twice. */
-  const sweep = () => { const keep = new Set<Manifold>(blocks.values()); for (const p of all.values()) { keep.add(p.thin); if (p.tool) keep.add(p.tool); for (const c of p.cuts) keep.add(c); } for (let i = bin.length - 1; i >= 0; i--) if (!keep.has(bin[i])) { bin[i].delete(); bin.splice(i, 1); } };
-  const flush = (): boolean => { // all cuts of a plate at once, then only what still hangs together
+  const sweep = (hold: Manifold[] = []) => { const keep = new Set<Manifold>([...blocks.values(), ...lights.values(), ...hold]); for (const p of all.values()) { keep.add(p.thin); if (p.tool) keep.add(p.tool); for (const c of p.cuts) keep.add(c); } for (let i = bin.length - 1; i >= 0; i--) if (!keep.has(bin[i])) { bin[i].delete(); bin.splice(i, 1); } };
+  const flush = (keep = 0, hold: Manifold[] = []): boolean => { // all cuts of a plate at once, then only what still hangs together
     let ok = true;
     for (const p of all.values()) {
       if (!p.cuts.length) continue; const list = p.cuts; p.cuts = []; if (!mine(p)) continue;
-      const c = t(M.union(list)), n = loose(t(p.thin.subtract(c))); if (!n) continue; const v = n.volume(); if (v < p.start * (STAY[p.id] ?? 0.5)) { ok = false; continue; } if (v > p.thin.volume() - 40) continue; // rather a stiff plate than half a plate
-      p.thin = n; p.tool = p.tool ? t(t(p.tool.add(c)).simplify(0.2)) : c; blocks.delete(p.id + p.side);
+      const c = t(M.union(list)), n = loose(t(p.thin.subtract(c))); if (!n) continue; const v = n.volume(); if (v < Math.max(p.start * (STAY[p.id] ?? 0.5), p.thin.volume() * keep)) { ok = false; continue; } if (v > p.thin.volume() - 40) continue; // rather a stiff plate than half a plate
+      p.thin = n; p.tool = p.tool ? t(t(p.tool.add(c)).simplify(0.2)) : c; blocks.delete(p.id + p.side); lights.delete(p.id + p.side);
     }
-    sweep(); return ok;
+    sweep(hold); return ok;
   };
   const news = (a: PartId, b: PartId) => !changed.length || changed.includes(a) || changed.includes(b), S = solvePose(rig, MOVES[0].pose(MOVES[0].from)), sides: Slot[] = [...on].some((id) => PARTS[id].lr && all.has(id + 'R')) ? ['L', 'R'] : ['L'];
   say('Where plates cross');
@@ -70,6 +72,7 @@ export function makeRoom(mf: MF, body: Body, r: Recipe, changed: PartId[], say: 
     const a = get(under, side), b = get(over, side); if (!a || !b || (side === 'R' && a === get(under, 'L') && b === get(over, 'L') && PARTS[under].lr)) continue; const Ma = S[boneOf(under)], Mb = S[boneOf(over)], B = t(seen(b.thin, over, side).transform(mat4(times(inv(Ma), Mb)))), hit = t(seen(a.thin, under, side).intersect(B)); if (hit.isEmpty() || hit.volume() < 60) { sweep(); continue; }
     a.cuts.push(home(swollen(B, 1.2), under, side)); flush();
   }
+  for (const p of all.values()) p.start = (p.start + p.thin.volume()) / 2; // what lies hidden under another plate counts for half
   const range = (id: MoveId, n: number) => { const m = MOVES.find((q) => q.id === id)!, to = Math.min(m.to, m.need + 8); return Array.from({ length: n + 1 }, (_, i) => m.from + ((to - m.from) * i) / n).map((d) => solvePose(rig, m.pose(d))); };
   for (const h of HINGE) {
     if (!news(h.a, h.b)) continue;
@@ -88,9 +91,12 @@ export function makeRoom(mf: MF, body: Body, r: Recipe, changed: PartId[], say: 
     say(MOVES.find((m) => m.id === mv)!.label); const poses = range(mv, mv === 'raise' || mv === 'hip' ? 9 : 6), both = mv === 'yaw' ? poses.flatMap((q, i) => (i ? [q, solvePose(rig, MOVES.find((m) => m.id === 'yaw')!.pose(-((53 * i) / 6)))] : [q])) : poses;
     for (const side of sides) for (const g of GIVE) {
       if (g.move !== mv || !news(g.cut, g.by)) continue; const a = get(g.cut, side), b = get(g.by, side); if (!a || !b) continue; if (side === 'R' && !PARTS[g.cut].lr && !PARTS[g.by].lr) continue; if (side === 'R' && PARTS[g.cut].lr && a === get(g.cut, 'L')) continue;
-      const tool = seen(g.fill ? block(b) : b.thin, g.by, side), mineA = seen(a.thin, g.cut, side), hits: Manifold[] = [];
-      for (const Q of both) { const T = t(tool.transform(mat4(times(inv(Q[boneOf(g.cut)]), Q[boneOf(g.by)])))), x = t(mineA.intersect(T)); if (!x.isEmpty() && x.volume() > 60) hits.push(T); }
-      if (!hits.length) { sweep(); continue; } let done = false; for (const reach of [1, 0.65, 0.35]) { if (done) break; const l: Manifold[] = []; for (const Q of both.slice(0, Math.max(1, Math.round(both.length * reach)))) l.push(t(tool.transform(mat4(times(inv(Q[boneOf(g.cut)]), Q[boneOf(g.by)]))))); a.cuts.push(home(swollen(t(t(M.union(l)).simplify(0.5)), 1.2), g.cut, side)); const n = bin.indexOf(tool); if (n >= 0) bin.splice(n, 1); done = flush(); if (n >= 0) bin.push(tool); }
+      // Only what comes near the plate matters, and a clearance cut needs no fine detail. That keeps big shoulder plates quick.
+      const mineA = seen(a.thin, g.cut, side), x = mineA.boundingBox(), near = t(t(M.cube([x.max[0] - x.min[0] + 8, x.max[1] - x.min[1] + 8, x.max[2] - x.min[2] + 8])).translate([x.min[0] - 4, x.min[1] - 4, x.min[2] - 4])), tool = seen(g.fill ? block(b) : light(b), g.by, side);
+      const T = both.map((Q) => t(t(tool.transform(mat4(times(inv(Q[boneOf(g.cut)]), Q[boneOf(g.by)])))).intersect(near)));
+      if (!T.some((m) => { if (m.isEmpty()) return false; const h = t(mineA.intersect(m)); return !h.isEmpty() && h.volume() > 60; })) { sweep(); continue; }
+      for (const reach of [1, 0.65, 0.35]) { const l = T.slice(0, Math.max(1, Math.round(T.length * reach))).filter((m) => !m.isEmpty()); if (!l.length) break; a.cuts.push(home(swollen(t(t(M.union(l)).simplify(0.5)), 1.2), g.cut, side)); if (flush(g.keep, T)) break; }
+      sweep();
     }
   }
   say('Cutting the detailed pieces');

@@ -13,10 +13,11 @@ const queue: (() => void)[] = []; let busy = 0;
 const turn = async <T>(f: () => Promise<T>): Promise<T> => { if (busy >= 3) await new Promise<void>((ok) => queue.push(ok)); busy++; try { return await f(); } finally { busy--; queue.shift()?.(); } };
 const picture = (b: Blob, colour: boolean) => { let p = pics.get(b); if (!p) pics.set(b, (p = turn(async () => { try { const t = new THREE.Texture(await createImageBitmap(b, { premultiplyAlpha: 'none', colorSpaceConversion: 'none' })); t.flipY = false; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 8; if (colour) t.colorSpace = THREE.SRGBColorSpace; t.needsUpdate = true; return t; } catch { return null; } }))); return p; };
 function fill(l: THREE.MeshStandardMaterial, m: SkinMat) {
-  if (m.colour && !l.map) l.color.set(0x59625f); else l.color.setRGB(...m.tint); l.roughness = m.orm ? 1 : m.rough; l.metalness = m.orm ? 1 : m.metal; l.emissive.setRGB(...m.shine); l.side = THREE.DoubleSide; l.alphaTest = m.cut ? 0.4 : 0; l.normalScale.set(m.bump, -m.bump); // these pictures count downwards, the shader counts up
+  if (m.colour && !l.map) l.color.set(0x59625f); else l.color.setRGB(...m.tint); // Until its pictures are in, a piece is plain and dull. Without the glow picture all of it would light up.
+  l.roughness = m.orm ? (l.roughnessMap ? 1 : 0.8) : m.rough; l.metalness = m.orm ? (l.metalnessMap ? 1 : 0) : m.metal; if (m.glow && !l.emissiveMap) l.emissive.set(0); else l.emissive.setRGB(...m.shine); l.side = THREE.DoubleSide; l.alphaTest = m.cut ? 0.4 : 0; l.normalScale.set(m.bump, -m.bump); // these pictures count downwards, the shader counts up
  
   const set = (b: Blob | undefined, colour: boolean, f: (t: THREE.Texture) => void) => { if (b) void picture(b, colour).then((t) => { if (t) { f(t); l.needsUpdate = true; for (const h of hear) h(); } }); };
-  set(m.colour, true, (t) => { l.map = t; l.color.setRGB(...m.tint); }); set(m.normal, false, (t) => { l.normalMap = t; }); set(m.orm, false, (t) => { l.roughnessMap = l.metalnessMap = l.aoMap = t; }); set(m.glow, true, (t) => { l.emissiveMap = t; });
+  set(m.colour, true, (t) => { l.map = t; l.color.setRGB(...m.tint); }); set(m.normal, false, (t) => { l.normalMap = t; }); set(m.orm, false, (t) => { l.roughnessMap = l.metalnessMap = l.aoMap = t; l.roughness = l.metalness = 1; }); set(m.glow, true, (t) => { l.emissiveMap = t; l.emissive.setRGB(...m.shine); });
 }
 /** A material of one's own, for a view that marks or fades single pieces. */
 export function freshSkin(id: string): THREE.MeshStandardMaterial { const l = new THREE.MeshStandardMaterial({ color: 0x8a8f8c, roughness: 0.7 }), m = all.get(id); if (m) fill(l, m); return l; }

@@ -56,7 +56,7 @@ async function reliefOf(id: string, n: number): Promise<ImageData | null> {
 }
 const slotFor = (r: Recipe, id: PartId, side: string) => (side === 'R' && cfg(r, id).fileR ? 'fileR' : 'file') as 'file' | 'fileR';
 /** Every plate once: a mirrored pair counts as one, two different sides as two. */
-export const checkList = (r: Recipe): { id: PartId; side: 'L' | 'R' | 'C' }[] => activeParts(r).filter((id) => cfg(r, id).file?.from).flatMap((id): { id: PartId; side: 'L' | 'R' | 'C' }[] => (!PARTS[id].lr ? [{ id, side: 'C' }] : cfg(r, id).fileR ? [{ id, side: 'L' }, { id, side: 'R' }] : [{ id, side: 'L' }]));
+export const checkList = (r: Recipe): { id: PartId; side: 'L' | 'R' | 'C' }[] => activeParts(r).filter((id) => cfg(r, id).file?.from).flatMap((id): { id: PartId; side: 'L' | 'R' | 'C' }[] => (!PARTS[id].lr ? [{ id, side: 'C' }] : cfg(r, id).fileR ? [{ id, side: 'L' }, { id, side: 'R' }] : [{ id, side: cfg(r, id).one ?? 'L' }]));
 interface Making { at: number; of: number; what: string; error: string }
 export const useMaking = create<Making>(() => ({ at: 0, of: 0, what: '', error: '' }));
 let halt = false; export const stopMaking = () => { halt = true; };

@@ -28,7 +28,7 @@ export function SuitPage({ id }: { id: string }) {
         </StageView>
         <div className="panel suit">
           <h1>{d.name}</h1>
-          <p className="by">By {d.by}{d.sample ? ' (example maker)' : ''}. {STYLES[d.recipe.style].label} style, {parts.reduce((a, p) => a + (PARTS[p].lr ? 2 : 1), 0)} plates.{parent && <> Remixed from <a href={`#suit-${parent.id}`}>{parent.name}</a>.</>}</p>
+          <p className="by">By {d.by}{d.sample ? ' (example maker)' : ''}. {STYLES[d.recipe.style].label} style, {parts.reduce((a, p) => a + (PARTS[p].lr && !d.recipe.parts[p]?.one ? 2 : 1), 0)} plates.{parent && <> Remixed from <a href={`#suit-${parent.id}`}>{parent.name}</a>.</>}</p>
           <p className="story">{d.story}</p>
           <button className="btn main full" onClick={() => { open(d.recipe, origin); go('studio'); }}><Icon n="studio" />Make it mine</button>
           <div className="row three"><button className="btn" aria-pressed={like} onClick={() => { toggle('liked', d.id); void setLike(d.id, !like).catch(() => undefined); }}><Icon n="heart" fill={like} />{d.likes + (like ? 1 : 0)}</button><button className="btn" aria-pressed={keep} onClick={() => toggle('saved', d.id)}><Icon n="save" fill={keep} />{keep ? 'Saved' : 'Save'}</button><button className="btn" onClick={() => setShare(true)}><Icon n="share" />Share</button></div>

@@ -30,7 +30,9 @@ export function testMotion(mf: MF, body: Body, r: Recipe): MoveResult[] {
   for (const mv of MOVES) {
     const A = mv.a.filter((p) => on.has(p)), B = mv.b.filter((p) => on.has(p));
     if (!A.length || !B.length) { out.push({ id: mv.id, reach: mv.to, need: mv.need, max: mv.to, ok: true, hits: null, rest: 0 }); continue; }
-    const pairs = A.flatMap((a) => B.flatMap((b) => (mv.both && PARTS[b].lr ? [[a, b, false], [a, b, true]] : [[a, b, false]]))) as [PartId, PartId, boolean][];
+    const only = (p: PartId, R: boolean) => { const o = r.parts[p]?.one; return !!o && o !== (R ? 'R' : 'L'); };
+    const pairs = (A.flatMap((a) => B.flatMap((b) => (mv.both && PARTS[b].lr ? [[a, b, false], [a, b, true]] : [[a, b, false]]))) as [PartId, PartId, boolean][]).filter(([a, b, R]) => (PARTS[a].lr && PARTS[b].lr ? !(r.parts[a]?.one && r.parts[b]?.one && r.parts[a]!.one !== r.parts[b]!.one) : !(PARTS[b].lr && mv.both) || !only(b, R)));
+    if (!pairs.length) { out.push({ id: mv.id, reach: mv.to, need: mv.need, max: mv.to, ok: true, hits: null, rest: 0 }); continue; }
     const bite = (deg: number) => {
       const M = solvePose(rig, mv.pose(deg));
       return pairs.map(([a, b, right]) => {

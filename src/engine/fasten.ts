@@ -14,7 +14,7 @@ export function straps(rig: Rig, r: Recipe): StrapRow[] {
     const d = PARTS[id], s = d.straps;
     if (!s) return [];
     const g = s.girth ? rig.seg[s.girth[0]].girth(s.girth[1](rig)) * (GAP[id] ?? 1) + (id === 'belt' ? 200 : 130) : s.fixed!;
-    return [{ id, pieces: d.lr ? 2 : 1, perPiece: s.n, width: s.width, length: Math.round(g / 10) * 10, what: s.what }];
+    return [{ id, pieces: d.lr && !r.parts[id]?.one ? 2 : 1, perPiece: s.n, width: s.width, length: Math.round(g / 10) * 10, what: s.what }];
   });
 }
 
