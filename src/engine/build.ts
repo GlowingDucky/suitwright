@@ -22,9 +22,11 @@ const GIVE: { move: MoveId; cut: PartId; by: PartId; fill: boolean }[] = [
   ...(['chest', 'back', 'gorget'] as const).map((cut) => ({ move: 'raise' as const, cut, by: 'upperarm' as const, fill: true })),
   ...(['gorget', 'helm'] as const).map((by) => ({ move: 'raise' as const, cut: 'pauldron' as const, by, fill: true })), ...(['chest', 'back'] as const).map((by) => ({ move: 'raise' as const, cut: 'pauldron' as const, by, fill: false })),
   ...(['yaw', 'nod'] as const).flatMap((move) => (['gorget', 'chest', 'back', 'pauldron'] as const).map((cut) => ({ move, cut, by: 'helm' as const, fill: false }))),
-  ...(['thigh', 'tasset'] as const).flatMap((cut) => (['belt', 'abdomen'] as const).map((by) => ({ move: 'hip' as const, cut, by, fill: true }))),
+  { move: 'hip', cut: 'tasset', by: 'abdomen', fill: true },
 ];
-const HINGE: { move: MoveId; a: PartId; b: PartId }[] = [{ move: 'elbow', a: 'forearm', b: 'upperarm' }, { move: 'knee', a: 'shin', b: 'thigh' }];
+const HINGE: { move: MoveId; a: PartId; b: PartId }[] = [{ move: 'elbow', a: 'forearm', b: 'upperarm' }, { move: 'knee', a: 'shin', b: 'thigh' }, { move: 'hip', a: 'thigh', b: 'belt' }, { move: 'hip', a: 'thigh', b: 'abdomen' }, { move: 'hip', a: 'tasset', b: 'belt' }];
+/** How much of a piece has to stay, whatever is in the way. A collar sits hidden under the chin and may lose most. */
+const STAY: Partial<Record<PartId, number>> = { gorget: 0.3, tasset: 0.4, thigh: 0.45, belt: 0.45 };
 
 export interface Room { id: PartId; side: Slot; pos: Float32Array; idx: Uint32Array; /** Share of the piece that had to go. */ lost: number }
 /**
@@ -52,13 +54,14 @@ export function makeRoom(mf: MF, body: Body, r: Recipe, changed: PartId[], say: 
   const blocks = new Map<string, Manifold>(), block = (p: P): Manifold => { const k = p.id + p.side; let b = blocks.get(k); if (b) return b; const x = p.thin.boundingBox(), lo = x.min[1], hi = x.max[1], n = Math.max(1, Math.round((hi - lo) / 38)), hulls: Manifold[] = []; for (let i = 0; i < n; i++) { const slab = t(t(p.thin.trimByPlane([0, 1, 0], lo + ((hi - lo) * i) / n - 3)).trimByPlane([0, -1, 0], -(lo + ((hi - lo) * (i + 1)) / n + 3))); if (!slab.isEmpty()) hulls.push(t(slab.hull())); } b = hulls.length ? t(t(M.union(hulls)).simplify(1)) : p.thin; blocks.set(k, b); return b; };
   /** Frees every helper shape that is no longer in use. A suit in full detail does not fit in memory twice. */
   const sweep = () => { const keep = new Set<Manifold>(blocks.values()); for (const p of all.values()) { keep.add(p.thin); if (p.tool) keep.add(p.tool); for (const c of p.cuts) keep.add(c); } for (let i = bin.length - 1; i >= 0; i--) if (!keep.has(bin[i])) { bin[i].delete(); bin.splice(i, 1); } };
-  const flush = () => { // all cuts of a plate at once, then only what still hangs together
+  const flush = (): boolean => { // all cuts of a plate at once, then only what still hangs together
+    let ok = true;
     for (const p of all.values()) {
       if (!p.cuts.length) continue; const list = p.cuts; p.cuts = []; if (!mine(p)) continue;
-      const c = t(M.union(list)), n = loose(t(p.thin.subtract(c))); if (!n) continue; const v = n.volume(); if (v < p.start * 0.5 || v > p.thin.volume() - 40) continue; // rather a stiff plate than half a plate
+      const c = t(M.union(list)), n = loose(t(p.thin.subtract(c))); if (!n) continue; const v = n.volume(); if (v < p.start * (STAY[p.id] ?? 0.5)) { ok = false; continue; } if (v > p.thin.volume() - 40) continue; // rather a stiff plate than half a plate
       p.thin = n; p.tool = p.tool ? t(t(p.tool.add(c)).simplify(0.2)) : c; blocks.delete(p.id + p.side);
     }
-    sweep();
+    sweep(); return ok;
   };
   const news = (a: PartId, b: PartId) => !changed.length || changed.includes(a) || changed.includes(b), S = solvePose(rig, MOVES[0].pose(MOVES[0].from)), sides: Slot[] = [...on].some((id) => PARTS[id].lr && all.has(id + 'R')) ? ['L', 'R'] : ['L'];
   say('Where plates cross');
@@ -72,22 +75,22 @@ export function makeRoom(mf: MF, body: Body, r: Recipe, changed: PartId[], say: 
     if (!news(h.a, h.b)) continue;
     say(MOVES.find((m) => m.id === h.move)!.label);
     for (const side of sides) {
-      const a = get(h.a, side), b = get(h.b, side); if (!a || !b || (side === 'R' && a === get(h.a, 'L') && b === get(h.b, 'L'))) continue; const A = block(a), B = block(b), poses = range(h.move, 10).slice(1);
-      for (const Q of poses) {
+      const a = get(h.a, side), b = get(h.b, side); if (!a || !b || (side === 'R' && a === get(h.a, 'L') && b === get(h.b, 'L'))) continue; const poses = range(h.move, 10).slice(1);
+      for (const reach of [1, 0.7, 0.45]) { const A = block(a), B = block(b); for (const Q of poses.slice(0, Math.max(1, Math.round(poses.length * reach)))) {
         const Ma = Q[boneOf(h.a)], Mb = Q[boneOf(h.b)], o: V3 = [Ma[12], Ma[13], Ma[14]], da = mul([Ma[4], Ma[5], Ma[6]], -1) as V3, db: V3 = [Mb[4], Mb[5], Mb[6]], n = norm(sub(da, db)), d = dot(o, n); // a hangs from the joint, b stands on it
         const WA = t(A.transform(mat4(Ma))), WB = t(B.transform(mat4(Mb))), both = t(WA.intersect(WB)); if (both.isEmpty() || both.volume() < 100) continue;
         const inB = t(WB.trimByPlane(mul(n, -1) as V3, -d - 1.2)), inA = t(WA.trimByPlane(n, d - 1.2)); if (!inB.isEmpty()) a.cuts.push(t(inB.transform(mat4(inv(Ma))))); if (!inA.isEmpty()) b.cuts.push(t(inA.transform(mat4(inv(Mb)))));
       }
-      flush();
+      if (flush()) break; } // rather bend a little less than lose half a plate
     }
   }
   for (const mv of ['raise', 'yaw', 'nod', 'hip'] as MoveId[]) {
-    say(MOVES.find((m) => m.id === mv)!.label); const poses = range(mv, mv === 'raise' || mv === 'hip' ? 9 : 6), both = mv === 'yaw' ? [...poses, ...poses.slice(1).map((_, i) => solvePose(rig, MOVES.find((m) => m.id === 'yaw')!.pose(-((53 * (i + 1)) / 6))))] : poses;
+    say(MOVES.find((m) => m.id === mv)!.label); const poses = range(mv, mv === 'raise' || mv === 'hip' ? 9 : 6), both = mv === 'yaw' ? poses.flatMap((q, i) => (i ? [q, solvePose(rig, MOVES.find((m) => m.id === 'yaw')!.pose(-((53 * i) / 6)))] : [q])) : poses;
     for (const side of sides) for (const g of GIVE) {
       if (g.move !== mv || !news(g.cut, g.by)) continue; const a = get(g.cut, side), b = get(g.by, side); if (!a || !b) continue; if (side === 'R' && !PARTS[g.cut].lr && !PARTS[g.by].lr) continue; if (side === 'R' && PARTS[g.cut].lr && a === get(g.cut, 'L')) continue;
       const tool = seen(g.fill ? block(b) : b.thin, g.by, side), mineA = seen(a.thin, g.cut, side), hits: Manifold[] = [];
       for (const Q of both) { const T = t(tool.transform(mat4(times(inv(Q[boneOf(g.cut)]), Q[boneOf(g.by)])))), x = t(mineA.intersect(T)); if (!x.isEmpty() && x.volume() > 60) hits.push(T); }
-      if (hits.length) { a.cuts.push(home(swollen(t(t(M.union(hits)).simplify(0.5)), 1.2), g.cut, side)); flush(); } else sweep();
+      if (!hits.length) { sweep(); continue; } let done = false; for (const reach of [1, 0.65, 0.35]) { if (done) break; const l: Manifold[] = []; for (const Q of both.slice(0, Math.max(1, Math.round(both.length * reach)))) l.push(t(tool.transform(mat4(times(inv(Q[boneOf(g.cut)]), Q[boneOf(g.by)]))))); a.cuts.push(home(swollen(t(t(M.union(l)).simplify(0.5)), 1.2), g.cut, side)); const n = bin.indexOf(tool); if (n >= 0) bin.splice(n, 1); done = flush(); if (n >= 0) bin.push(tool); }
     }
   }
   say('Cutting the detailed pieces');
@@ -151,6 +154,11 @@ export function look(m: Manifold, rig: Rig): Sight {
 
 /** A printed bridge inside a plate that webbing threads through. */
 export interface Mount { p: V3; /** Along the strap. */ t: V3; /** Towards the body. */ n: V3; width: 25 | 40; tag: string; to: string }
+/** The middle of the limb behind a piece, in the frame of that piece. */
+export function coreOf(rig: Rig, id: PartId, right = false): (p: V3) => V3 {
+  const tube = TUBE[id], near = (NEAR[id] ?? [])[0]; if (tube) { const s = id === 'helm' ? rig.seg.head : rig.seg[tube]; return (p) => { const y = Math.min(s.y1 - (id === 'helm' ? rig.headH * 0.45 : 0), Math.max(s.y0, p[1])), c = s.at(y); return [right ? -c.cx : c.cx, y, c.cz]; }; }
+  if (!near) return () => [0, 0, 0]; const S = solvePose(rig, MOVES[0].pose(MOVES[0].from)), s = rig.seg[near[0]], T = times(inv(S[boneOf(id)]), S[near[1]]), B = inv(T); return (p) => { const l = app(B, right ? [-p[0], p[1], p[2]] : p), y = Math.min(s.y1, Math.max(s.y0, l[1])), c = s.at(y), o = app(T, [c.cx, y, c.cz]); return right ? [-o[0], o[1], o[2]] : o; };
+}
 /** Where straps hold a brought-along piece, each with a few places nearby to try. */
 export function planMounts(m: Manifold, rig: Rig, id: PartId, halves: boolean): Mount[][] {
   const tube = TUBE[id], bx = m.boundingBox(), h = bx.max[1] - bx.min[1], out: Mount[][] = [], S = solvePose(rig, MOVES[0].pose(MOVES[0].from));

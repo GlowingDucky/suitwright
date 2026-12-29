@@ -145,7 +145,7 @@ export function reskin(mf: MF, p: Float32Array, idx: Uint32Array): Manifold {
 }
 /** The part of a solid that lies deeper than `wall` below its surface. */
 function deep(mf: MF, p: Float32Array, idx: Uint32Array, wall: number): Manifold | null {
-  const b = boxOf(p), F = voxels(p, idx, Math.max(1.6, Math.max(...b.hi.map((v, k) => v - b.lo[k])) / 130)), { dim, h } = F, f = Float32Array.from(F.full, (v) => (v ? 1e6 : 0)), most = Math.max(...dim), g = new Float64Array(most), v = new Int32Array(most), z = new Float64Array(most + 1);
+  const b = boxOf(p), F = voxels(p, idx, Math.max(1.3, Math.max(...b.hi.map((v, k) => v - b.lo[k])) / 175)), { dim, h } = F, f = Float32Array.from(F.full, (v) => (v ? 1e6 : 0)), most = Math.max(...dim), g = new Float64Array(most), v = new Int32Array(most), z = new Float64Array(most + 1);
   // Exact distance to the nearest empty cube, one direction after the other.
   for (let ax = 0; ax < 3; ax++) {
     const st = [1, dim[0], dim[0] * dim[1]], n = dim[ax], u = (ax + 1) % 3, w = (ax + 2) % 3;

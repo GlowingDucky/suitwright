@@ -7,6 +7,7 @@ import { ask } from '../engine/client';
 import { FIGURE_PARTS, ROLES } from '../engine/figure';
 import { bodyKey, type Raw } from '../engine/import';
 import { activeParts, PARTS } from '../engine/parts';
+import { wallFor } from '../engine/setting';
 import type { FileRef, PartId } from '../engine/recipe';
 import type { Skin } from '../engine/skins';
 import { keepSkins } from '../files';
@@ -47,7 +48,7 @@ function wearIt() {
     const pos = new Float32Array(n * 9), nrm = new Float32Array(n * 9), uv = new Float32Array(n * 6), groups: Skin['groups'] = []; let hang = 0;
     l.forEach((t, j) => { pos.set(fig.pos.subarray(t * 9, t * 9 + 9), j * 9); nrm.set(fig.nrm.subarray(t * 9, t * 9 + 9), j * 9); uv.set(fig.uv.subarray(t * 6, t * 6 + 6), j * 6); if (fig.code[t] >> 1 === arm) hang++; const m = fig.layers[fig.layer[t]].mat, g = groups[groups.length - 1]; mats.add(fig.layer[t]); if (g?.mat === m) g.count += 3; else groups.push({ start: j * 3, count: 3, mat: m }); });
     const skin: Skin = { ...(id === 'helm' && tall ? { head: tall } : {}), id: hex(), name: `${label(c)}, ${fig.name}`.slice(0, 80), part: id, side, turn: hang / n, frame: fig.frame, pos, nrm, uv, groups }; skins.push(skin);
-    const f: FileRef = { id: skin.id, name: skin.name, rot: 0, unit: 1, size: 1, pos: [0, 0, 0], flip: false, madeFor: Math.round(body.m.height), follow: 1, from: { id: skin.id, name: skin.name, rot: 0, size: 1, pos: [0, 0, 0], flip: false, room: 0, wall: 4, open: true, look: true, body: key } };
+    const f: FileRef = { id: skin.id, name: skin.name, rot: 0, unit: 1, size: 1, pos: [0, 0, 0], flip: false, madeFor: Math.round(body.m.height), follow: 1, from: { id: skin.id, name: skin.name, rot: 0, size: 1, pos: [0, 0, 0], flip: false, room: 0, wall: wallFor(id), open: true, look: true, body: key } };
     parts[id] = { ...parts[id]!, on: true, [pair ? 'fileR' : 'file']: f };
   }
   if (activeParts(app.recipe).length) app.keep(); app.open({ ...bare(), name: fig.name, parts, colors: { ...bare().colors, primary: '#9a9f9c', secondary: '#6d7371', trim: '#c9cdca' } });

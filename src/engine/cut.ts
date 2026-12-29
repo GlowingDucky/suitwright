@@ -16,7 +16,7 @@ export const JOINTS = {
 } as const;
 export type JointId = keyof typeof JOINTS;
 
-export interface CutOpts { bed: V3; joint: JointId; tol: number; label: boolean; /** Where a front and a back half part, so the piece opens. That seam gets magnets. */ halves?: number; /** Strap anchors to print inside, each with a few places to try. */ mounts?: Mount[][] }
+export interface CutOpts { bed: V3; joint: JointId; tol: number; label: boolean; /** Where a front and a back half part, so the piece opens. That seam gets magnets. */ halves?: number; /** Strap anchors to print inside, each with a few places to try. */ mounts?: Mount[][]; /** Nearest point on the middle of the limb. With it, joints are found in any shape, not only in plates with a pattern. */ core?: (p: V3) => V3 }
 export interface Piece {
   key: string; code: string; part: PartId; side: Side; solid: Solid; volume: number; area: number;
   /** Rotation that puts the piece on the bed, rows x, y, z. */
@@ -145,6 +145,30 @@ function jointSpots(s: Solid, axis: number, at: number, others: [number, number]
   return out.map(({ p, n }) => { const e3 = norm(sub(n, mul(e1, dot(n, e1)))); return { p, e1, e2: cross(e3, e1), e3 }; });
 }
 
+/**
+ * Joints for shapes of any kind. The solid is sliced at the seam. Along the slice, spots are taken where the wall is
+ * sound, faces the body, goes on straight to both sides, and leaves room for the joint.
+ */
+function seamSpots(whole: Manifold, axis: number, at: number, others: [number, number][], J: { L: number; w: number; reach: number }, core: (p: V3) => V3): JointAt[] {
+  const u = (axis + 1) % 3, v = (axis + 2) % 3, M = new Array(16).fill(0); M[u * 4] = 1; M[v * 4 + 1] = 1; M[axis * 4 + 2] = 1; M[15] = 1; const lie = whole.transform(M as never), cs = lie.slice(at + 0.013), polys = cs.toPolygons() as [number, number][][]; lie.delete(); cs.delete();
+  const seg: number[] = []; for (const p of polys) p.forEach((a, i) => { const b = p[(i + 1) % p.length]; seg.push(a[0], a[1], b[0], b[1]); }); const e1: V3 = [0, 0, 0]; e1[axis] = 1; const P3 = (x: number, y: number): V3 => { const o: V3 = [0, 0, 0]; o[u] = x; o[v] = y; o[axis] = at; return o; };
+  const shoot = (x: number, y: number, dx: number, dy: number) => { let t = 1e9; for (let i = 0; i < seg.length; i += 4) { const ex = seg[i + 2] - seg[i], ey = seg[i + 3] - seg[i + 1], d = dx * ey - dy * ex; if (Math.abs(d) < 1e-9) continue; const fx = seg[i] - x, fy = seg[i + 1] - y, a = (fx * ey - fy * ex) / d, b = (fx * dy - fy * dx) / d; if (a > 0.02 && a < t && b >= 0 && b <= 1) t = a; } return t; };
+  const hits: { p: V3; n: V3; d: number }[] = [];
+  for (const p of polys) {
+    let run = 0; for (let i = 0; i < p.length; i++) {
+      const a = p[i], b = p[(i + 1) % p.length], l = Math.hypot(b[0] - a[0], b[1] - a[1]); if (l < 1e-6) continue; let s = 5 - run; run += l; for (; s <= l; s += 5) {
+        run = l - s; const x = a[0] + ((b[0] - a[0]) * s) / l, y = a[1] + ((b[1] - a[1]) * s) / l, q = P3(x, y); if (others.some(([k, o]) => Math.abs(q[k] - o) < J.L + 5)) continue;
+        // The wall over a stretch as wide as the joint, not one bump of it, says which way it faces.
+        const c = core(q), w: V3 = sub(q, c); w[axis] = 0; if (len(w) < 6) continue; let out = norm(w); const nx = -(b[1] - a[1]) / l, ny = (b[0] - a[0]) / l, n3 = P3(nx, ny); n3[axis] = 0; if (dot(n3, out) < 0.35) continue; // only the side that looks at the body
+        out = norm(add(mul(out, 0.45), mul(n3, 0.55))); const ox = out[u], oy = out[v], thick = shoot(x, y, ox, oy); if (thick < 1.9 || thick > 16 || shoot(x, y, -ox, -oy) < J.reach + 0.6) continue;
+        const e2 = cross(out, e1), sound = [-1, 1].every((m) => [-1, 0, 1].every((k) => { const o = add(add(q, mul(e1, m * (J.L - 1))), mul(e2, k * (J.w - 1))), h = whole.rayCast(sub(o, mul(out, 9)) as V3, add(o, mul(out, 6)) as V3); return h.length > 1 && Math.abs(dot(sub(h[0].position as unknown as V3, o), out)) < 4.2; })); if (sound) hits.push({ p: q, n: out, d: thick });
+      }
+    }
+  }
+  const got: typeof hits = []; while (hits.length && got.length < 8) { let best = hits[0], bs = -1; for (const h of hits) { const m = got.length ? Math.min(...got.map((o) => len(sub(o.p, h.p)))) : h.d; if (m > bs) { bs = m; best = h; } } if (got.length && bs < 42) break; got.push(best); }
+  return got.map(({ p, n }) => ({ p, e1, e2: cross(n, e1), e3: n }));
+}
+
 /** Lifts a point onto the inner face, `h` mm into the wall. */
 function onSkin(s: Solid, q: V3, h: number): V3 {
   const g = s.grid!; let b = -1, bd = 1e18;
@@ -156,10 +180,10 @@ function onSkin(s: Solid, q: V3, h: number): V3 {
 const frame = (j: JointAt, o: V3) => [...j.e1, 0, ...j.e2, 0, ...j.e3, 0, ...add(j.p, add(add(mul(j.e1, o[0]), mul(j.e2, o[1])), mul(j.e3, o[2]))), 1] as any;
 export const KEY = (g: number): [number, number][] => [[-11 + g, -6 + g], [0, -2.7 + g], [11 - g, -6 + g], [11 - g, 6 - g], [0, 2.7 - g], [-11 + g, 6 - g]];
 
-function joinery(mf: MF, s: Solid, j: JointAt, kind: JointId, tol: number): { boss: Manifold; cut: Manifold[] } {
+function joinery(mf: MF, s: Solid, j: JointAt, kind: JointId, tol: number, hit?: (q: V3, e3: V3) => V3 | null): { boss: Manifold; cut: Manifold[] } {
   const J = JOINTS[kind], M = mf.Manifold, D = J.reach, at = (a: number, b: number, c: number): V3 => add(j.p, add(add(mul(j.e1, a), mul(j.e2, b)), mul(j.e3, c)));
   const base: V3[] = [], tip: V3[] = [];
-  for (const [a, b] of [[-1, -1], [1, -1], [1, 1], [-1, 1], [0, -1], [0, 1]]) { base.push(onSkin(s, at(a * J.L, b * J.w, 0), 1)); const l = kind === 'key' ? J.L - 1.5 : J.L - 3.5; tip.push(at(a * l, b * (J.w - 0.8), -D)); }
+  for (const [a, b] of [[-1, -1], [1, -1], [1, 1], [-1, 1], [0, -1], [0, 1]]) { base.push(hit ? (hit(at(a * J.L, b * J.w, 0), j.e3) ?? at(a * J.L, b * J.w, 1.2)) : onSkin(s, at(a * J.L, b * J.w, 0), 1)); const l = kind === 'key' ? J.L - 1.5 : J.L - 3.5; tip.push(at(a * l, b * (J.w - 0.8), -D)); }
   const boss = M.hull([...base, ...tip] as any);
   const cyl = (r: number, x0: number, x1: number, c: number) => { const q = M.cylinder(x1 - x0, r, r, 28), k = q.rotate([0, 90, 0]), t = k.translate([x0, 0, 0]), o = t.transform(frame(j, [0, 0, c])); q.delete(); k.delete(); t.delete(); return o; };
   if (kind === 'pin') return { boss, cut: [cyl(2.5 + tol, -8.5, 8.5, -D + 4.3)] };
@@ -241,12 +265,12 @@ function build(mf: MF, src: { key: string; id: PartId; side: Side; solid: Solid 
   const S = src.solid, conv = toManifold(mf, S), ids = conv.ids;
   let whole = conv.m;
   const kind = (i: number): JointId => (o.halves !== undefined && i === 0 ? 'magnet' : o.joint), spots: { j: JointAt; plane: number }[] = [];
-  if (S.grid) planes.forEach(([a, v], i) => {
-    const J = JOINTS[kind(i)]; if (kind(i) === 'glue') return;
-    for (const j of jointSpots(S, a, v, planes.filter((_, k) => k !== i), Math.max(J.L, J.w) + 2)) if (spots.every((q) => len(sub(q.j.p, j.p)) > J.L * 2 + 4)) spots.push({ j, plane: i });
+  if (S.grid || o.core) planes.forEach(([a, v], i) => {
+    const J = JOINTS[kind(i)], rest = planes.filter((_, k) => k !== i); if (kind(i) === 'glue') return;
+    for (const j of o.core ? seamSpots(whole, a, v, rest, J, o.core) : jointSpots(S, a, v, rest, Math.max(J.L, J.w) + 2)) if (spots.every((q) => len(sub(q.j.p, j.p)) > J.L * 2 + 4)) spots.push({ j, plane: i });
   });
   if (spots.length) {
-    const parts = spots.map((q) => joinery(mf, S, q.j, kind(q.plane), o.tol)), add_ = mf.Manifold.union([whole, ...parts.map((p) => p.boss)]), cut = mf.Manifold.union(parts.flatMap((p) => p.cut)), next = add_.subtract(cut);
+    const parts = spots.map((q) => joinery(mf, S, q.j, kind(q.plane), o.tol, o.core && ((p, n) => { const h = whole.rayCast(sub(p, mul(n, 9)) as V3, add(p, mul(n, 7)) as V3); return h.length ? add(h[0].position as unknown as V3, mul(n, 1.3)) : null; }))), add_ = mf.Manifold.union([whole, ...parts.map((p) => p.boss)]), cut = mf.Manifold.union(parts.flatMap((p) => p.cut)), next = add_.subtract(cut);
     parts.forEach((p) => { p.boss.delete(); p.cut.forEach((c) => c.delete()); }); add_.delete(); cut.delete(); whole.delete(); whole = next;
   }
   // Strap anchors go where no seam, joint or other anchor is in the way.
@@ -257,7 +281,7 @@ function build(mf: MF, src: { key: string; id: PartId; side: Side; solid: Solid 
     const n: V3 = [0, 0, 0]; n[a] = 1;
     frag = frag.flatMap((f) => { const b = f.boundingBox(); if (b.min[a] >= v - 0.01 || b.max[a] <= v + 0.01) return [f]; const r = f.splitByPlane(n, v); f.delete(); return r; });
   }
-  frag = frag.flatMap((f) => { const r = f.decompose(); f.delete(); return r; }).filter((f) => { if (f.volume() > 40) return true; f.delete(); return false; });
+  frag = frag.flatMap((f) => { const r = f.decompose(); f.delete(); return r; }).filter((f) => { if (f.volume() > (o.core ? 700 : 40)) return true; f.delete(); return false; });
   const mid = (f: Manifold): V3 => { const b = f.boundingBox(); return [0, 1, 2].map((k) => (b.min[k] + b.max[k]) / 2) as V3; };
   frag.sort((p, q) => { const a = mid(p), b = mid(q); return Math.round((b[1] - a[1]) / 12) || a[0] - b[0] || b[2] - a[2]; });
 

@@ -8,6 +8,8 @@ const LIFE: Record<PartId, { walls: number; infill: number; why: string }> = {
   pauldron: { walls: 3, infill: 0.1, why: 'Large and hung high, so weight counts most.' }, upperarm: { walls: 3, infill: 0.12, why: 'Hardly loaded.' }, elbow: { walls: 5, infill: 0.25, why: 'Hits tables and door frames.' }, forearm: { walls: 4, infill: 0.15, why: 'You lean on it.' }, hand: { walls: 4, infill: 0.2, why: 'Small and often knocked.' },
   tasset: { walls: 4, infill: 0.15, why: 'Swings and knocks against the thigh.' }, thigh: { walls: 4, infill: 0.15, why: 'You sit on its edge.' }, knee: { walls: 6, infill: 0.3, why: 'You will kneel on it.' }, shin: { walls: 4, infill: 0.15, why: 'Knocks against stairs.' }, boot: { walls: 6, infill: 0.3, why: 'Gets stepped on. TPU or PETG lasts longest here.' },
 };
+/** Wall for a piece made from a character, in mm. Under 3 mm a shell prints as walls only, which is the lightest way to be stiff. */
+export const wallFor = (id: PartId) => (({ belt: 3.4, knee: 3.6, boot: 3.6, elbow: 3.2, hand: 3 } as Partial<Record<PartId, number>>)[id] ?? 2.8);
 /** Settings for one plate. Your own choice is the least it gets. */
 export function settingFor(id: PartId, base: PrintSettings, each: boolean): PrintSettings { const l = LIFE[id]; return each ? { layer: base.layer, walls: Math.max(l.walls, base.walls - 1), infill: Math.max(l.infill, base.infill - 0.05) } : base; }
 export const whyFor = (id: PartId) => LIFE[id].why;

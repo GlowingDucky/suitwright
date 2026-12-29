@@ -3,7 +3,7 @@ import type { PartId, Recipe } from './recipe';
 import { type CutOpts, type CutPart, cutPart, keySolid, loopSolid, pinSolid } from './cut';
 import { fixMotion, type MoveId, type MoveResult, testMotion } from './motion';
 import { type Built, buildSuit, plainPlate } from './parts';
-import { inspect, makeRoom, type Mount, type PieceCheck, planMounts, type Room } from './build';
+import { coreOf, inspect, makeRoom, type Mount, type PieceCheck, planMounts, type Room } from './build';
 import { kernel } from './kernel';
 import { addRaw, prepare, type Raw } from './import';
 import { bounds, mirror, type Solid } from './patch';
@@ -58,7 +58,7 @@ self.onmessage = async (e: MessageEvent<{ n: number; q: Req }>) => {
     if (q.t === 'cut') {
       newest = n;
       for (const p of q.parts) {
-        for (const b of buildSuit(q.body, q.recipe, 5, [p.id])) { const c0 = q.recipe.parts[p.id], own = b.side === 'R' && c0?.fileR ? c0.fileR : c0?.file, tube = TUBE[p.id], y = bounds(b.solid.pos), halves = own?.from?.halves && tube ? rigFor(q.body).seg[tube].at(p.id === 'helm' ? rigFor(q.body).headH * 0.5 : (y.lo[1] + y.hi[1]) / 2).cz : undefined, mounts = own?.from && p.opts.anchors !== false ? anchors(mf, rigFor(q.body), b, halves !== undefined) : undefined, part = cutPart(mf, b, { ...p.opts, halves, mounts }), c = b.solid.rgb; if (c) for (const x of part.pieces) x.solid.rgb ??= tint(b.solid.pos, c, x.solid.pos); post({ part, id: p.id }); }
+        for (const b of buildSuit(q.body, q.recipe, 5, [p.id])) { const c0 = q.recipe.parts[p.id], own = b.side === 'R' && c0?.fileR ? c0.fileR : c0?.file, tube = TUBE[p.id], y = bounds(b.solid.pos), halves = own?.from?.halves && tube ? rigFor(q.body).seg[tube].at(p.id === 'helm' ? rigFor(q.body).headH * 0.5 : (y.lo[1] + y.hi[1]) / 2).cz : undefined, mounts = own?.from && p.opts.anchors !== false ? anchors(mf, rigFor(q.body), b, halves !== undefined) : undefined, part = cutPart(mf, b, { ...p.opts, halves, mounts, ...(own?.from ? { core: coreOf(rigFor(q.body), b.id, b.side === 'R') } : {}) }), c = b.solid.rgb; if (c) for (const x of part.pieces) x.solid.rgb ??= tint(b.solid.pos, c, x.solid.pos); post({ part, id: p.id }); }
         await new Promise((r) => setTimeout(r)); // let a newer request interrupt this one
         if (newest !== n) return;
       }
