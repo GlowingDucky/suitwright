@@ -262,8 +262,8 @@ function settle(rig: Rig, r: Recipe, id: PartId, p: Float32Array, head?: [number
     if (tube && !helm && tube !== 'torso' && turn < 5 && ring.every((l) => l.length > 5)) { const m = ring.map((l) => by(l, 0.5)), dx = clamp((m[2] - m[3]) / 2, -14, 14), dz = clamp((m[1] - m[0]) / 2, -14, 14); if (Math.hypot(dx, dz) > 1.5 && Math.hypot(off[0], off[2]) < 60) { shift([dx, 0, dz]); continue; } }
     if (tight < -0.8 && size < most) scale(Math.min(most / size, 1 + clamp(-tight / mean, 0.008, 0.1))); else if (tube && !helm && half > 45 && tight > 8 && size > 0.8) scale(1 - clamp(Math.min(half - 42, tight - 6) / mean, 0.008, 0.08)); else if (!helm || turn > 3) break;
   }
-  // A face under a loose hood gives the search above nothing to hold on to. When the head ends up far from yours, the face decides.
-  if (first && head && Math.abs(((head[0] + head[1]) / 2) * size + off[1] - H / 2) > H * 0.2) { p.set(first); size = 1; off = [0, 0, 0]; return byFace(); }
+  // A face under a loose hood gives the search above nothing to hold on to. When the piece ends up well above your head, the face decides.
+  if (first && head && Math.abs(((head[0] + head[1]) / 2) * size + off[1] - H / 2) > H * 0.2 && p.reduce((m, v, i) => (i % 3 === 1 && v > m ? v : m), 0) > H * 1.5) { p.set(first); size = 1; off = [0, 0, 0]; return byFace(); }
   if (id === 'boot') { // your own shoe has to go in, heel to toe
     const F = rig.body.m.foot; let lo = 1e9, hi = -1e9, w = 0; for (let i = 0; i < p.length; i += 3) { w = Math.max(w, Math.abs(p[i])); if (p[i + 2] < -rig.joint.ankleY + 34) continue; lo = Math.min(lo, p[i + 1]); hi = Math.max(hi, p[i + 1]); } if (hi < lo) { lo = -F * 0.735; hi = F * 0.27; } // measured above the sole, where the toes are
     const k = clamp((F * 1.005 + 16) / Math.max(1, hi - lo), 1, 1.45), kx = clamp(Math.max((F * 0.19 + 6) / Math.max(1, w), 1 + (k - 1) * 0.7), 1, 1.4), toe = -F * 0.735 - 8 - lo * k, heel = F * 0.27 + 8 - hi * k, dy = toe < 0 && heel <= toe ? toe : heel > 0 && toe >= heel ? heel : toe < 0 || heel > 0 ? (toe + heel) / 2 : 0;

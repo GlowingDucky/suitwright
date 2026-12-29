@@ -12,7 +12,7 @@ export function plastic(p: { volume: number; area: number; support: number }, s:
   return shell + (p.volume - shell) * s.infill + p.support;
 }
 
-/** An estimate, not a slicer. Expect it to land within about a quarter of what your slicer says. */
+/** An estimate, not a slicer. The support part was set against PrusaSlicer's tree supports on two helmet pieces and a collar. */
 export function estimatePiece(p: Pick<Piece, 'volume' | 'area' | 'support' | 'size'>, pr: Printer, mat: Material, s: PrintSettings, r: Rates): Estimate {
   const v = plastic(p, s), flow = pr.flow * 0.82 * Math.pow(s.layer / 0.2, 0.75);
   const hours = (v / flow + (p.size[2] / s.layer) * 2.2 + 420) / 3600, grams = (v / 1000) * mat.density;

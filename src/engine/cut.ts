@@ -78,14 +78,14 @@ function orient(s: Solid, bed: V3) {
     if (!R) { R = basis(u, 0); size = boxed(ex, R); }
     let lo = 1e9;
     for (const q of ex) lo = Math.min(lo, dot(q, u));
-    let sup = 0;
+    let sup = 0, under = 0;
     for (let i = 0; i < nt; i++) {
       const d = N[i * 4] * u[0] + N[i * 4 + 1] * u[1] + N[i * 4 + 2] * u[2];
-      if (d > -0.72) continue;
+      if (d > -0.65) continue;
       const h = C[i * 3] * u[0] + C[i * 3 + 1] * u[1] + C[i * 3 + 2] * u[2] - lo;
-      if (h > 0.6) sup += N[i * 4 + 3] * -d * h;
+      if (h > 0.6) { sup += N[i * 4 + 3] * -d * h; under += N[i * 4 + 3] * -d; }
     }
-    const support = sup * 0.13, score = support + size[2] * 90 + (fits ? 0 : 1e12);
+    const support = sup * 0.13 + under * 1.2, score = support + size[2] * 90 + (fits ? 0 : 1e12);
     if (!best || score < best.score) best = { rot: R, size, support, score, fits };
   }
   return best!;
