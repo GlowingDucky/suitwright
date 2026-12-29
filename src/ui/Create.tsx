@@ -17,6 +17,7 @@ import { Busy, Check, Dialog, Icon, Rule, Seg } from './bits';
 import { Moves } from './Moves';
 import { openFigure } from './Figure';
 import { isFigure } from './figurefile';
+import { unpack } from './pack';
 import { go } from './route';
 
 const PIC = import.meta.glob('../assets/create/*.jpg', { eager: true, query: '?url', import: 'default' }) as Record<string, string>;
@@ -31,7 +32,7 @@ export function useAdd() {
     setBusy(got.length ? 'Fitting the pieces to your body' : ''); await new Promise((r) => setTimeout(r, 20)); place(got, fresh); setErrs(bad); setBusy('');
   };
   const place = (got: Raw[], fresh: boolean) => { if (!got.length) return; const base = fresh ? bare() : useApp.getState().recipe, s = sortOut(got, body, base); if (fresh) app.open(s.recipe); else app.edit(() => s.recipe); setLost((l) => [...l.filter((q) => !got.includes(q)), ...s.lost]); };
-  return { add, place, busy, errs, lost, setLost };
+  return { add, place, busy, errs, setErrs, lost, setLost };
 }
 
 const example = (): Raw[] => { // armour of our own, exported lying down and made for somebody of 174 cm
@@ -41,7 +42,7 @@ const example = (): Raw[] => { // armour of our own, exported lying down and mad
 
 function Drop({ onFiles, children }: { onFiles: (f: File[]) => void; children: React.ReactNode }) {
   const [over, setOver] = useState(false);
-  return <label className={`drop ${over ? 'over' : ''}`} onDragOver={(e) => { e.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)} onDrop={(e) => { e.preventDefault(); setOver(false); onFiles([...e.dataTransfer.files]); }}><Icon n="upload" s={32} />{children}<input type="file" multiple accept=".stl,.obj,.3mf,.ply,.glb,.gltf" onChange={(e) => { onFiles([...(e.target.files ?? [])]); e.target.value = ''; }} /></label>;
+  return <label className={`drop ${over ? 'over' : ''}`} onDragOver={(e) => { e.preventDefault(); setOver(true); }} onDragLeave={() => setOver(false)} onDrop={(e) => { e.preventDefault(); setOver(false); onFiles([...e.dataTransfer.files]); }}><Icon n="upload" s={32} />{children}<input type="file" multiple accept=".zip,.glb,.gltf,.fbx,.dae,.stl,.obj,.3mf,.ply,.blend,.png,.jpg,.jpeg,.tga,.mtl,.bin" onChange={(e) => { onFiles([...(e.target.files ?? [])]); e.target.value = ''; }} /></label>;
 }
 
 export function Create() {
@@ -87,9 +88,9 @@ function Known() {
 }
 
 export function Files() {
-  const app = useApp(), { recipe, units } = app, body = useApp((s) => s.body()), { add, place, busy, errs, lost, setLost } = useAdd(), [sel, setSel] = useState<PartId | null>(null), [paint, setPaint] = useState<number | null>(null), [ask, setAsk] = useState<File[] | null>(null), stage = useRef<Stage | null>(null), tick = useFiles((s) => s.tick);
+  const app = useApp(), { recipe, units } = app, body = useApp((s) => s.body()), { add, place, busy, errs, setErrs, lost, setLost } = useAdd(), [sel, setSel] = useState<PartId | null>(null), [paint, setPaint] = useState<number | null>(null), [ask, setAsk] = useState<File[] | null>(null), stage = useRef<Stage | null>(null), tick = useFiles((s) => s.tick);
   const mine = PART_IDS.filter((p) => cfg(recipe, p).file), gone = useMemo(() => missing(recipe), [recipe, tick]);
-  const drop = async (f: File[]) => { if (!f.length) return; if (f.length === 1 && (await isFigure(f[0]))) return void openFigure(f[0]); if (mine.length || !activeParts(recipe).length) void add(f, false); else setAsk(f); };
+  const drop = async (all: File[]) => { if (!all.length) return; let f = all; try { const { packs, rest } = await unpack(all); if (packs.length) return void openFigure(packs[0]); f = rest; } catch (e) { setErrs([(e as Error).message]); return; } if (!f.length) return; if (f.length === 1 && (await isFigure(f[0]))) return void openFigure(f[0]); if (mine.length || !activeParts(recipe).length) void add(f, false); else setAsk(f); };
   const face = (h: { key: string; tri: number } | null) => {
     if (!h) return; const right = h.key.endsWith('R'), id = PART_IDS.find((p) => h.key === p || h.key === p + 'L' || h.key === p + 'R')!, c = cfg(recipe, id), slot = right && c.fileR ? 'fileR' : 'file', f = c[slot], raw = f && getRaw(f.id);
     if (!f || !raw || paint === null) { setSel(id); return; }
@@ -104,7 +105,7 @@ export function Files() {
       <div className="panel">
         <a className="link" href="#create">All ways to create</a><h1 className="panel-h1">Your model files</h1>
         <p className="by">Fitted to {body.name === 'Me' ? 'you' : body.name}, {tall(body.m.height, units)}. <a href="#body">Change body</a></p>
-        <Drop onFiles={(f) => void drop(f)}><b>Add STL, OBJ, 3MF, PLY or GLB</b><span>All at once is fine. Names like "left forearm" are recognised. A whole rigged character works too.</span></Drop>
+        <Drop onFiles={(f) => void drop(f)}><b>Add a zip, GLB, FBX, STL, OBJ or 3MF</b><span>A whole character, or single pieces with names like "left forearm". A zip from a model site works as it is.</span></Drop>
         {busy && <Busy>{busy}</Busy>}{errs.map((e) => <p className="alert" key={e}><Icon n="warn" />{e}</p>)}
         {!mine.length && !busy && <p className="note">No files at hand? <button className="link" onClick={() => { const l = example(); l.forEach(keepRaw); place(l, true); }}>Try it with five example files</button>, made for someone of 174 cm.</p>}
         {gone.length > 0 && <div className="alert soft"><Icon n="warn" /><div>This suit uses {gone.length === 1 ? 'a file' : `${gone.length} files`} you do not have on this device. Get your own copy and drop it here, the fit is already set.<ul className="gone">{gone.map((f) => <li key={f.id}>{f.name}{f.url && <>, <a href={f.url} target="_blank" rel="noreferrer">where to get it</a></>}</li>)}</ul></div></div>}

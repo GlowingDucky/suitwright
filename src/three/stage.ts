@@ -36,6 +36,7 @@ export class Stage {
   readonly look = shared();
   private composer?: EffectComposer;
   private bloom?: UnrealBloomPass;
+  private glare = 1.35;
   private bones = new Map<string, THREE.Group>();
   private partMesh = new Map<string, THREE.Mesh>();
   private pieces: THREE.Mesh[] = [];
@@ -105,7 +106,7 @@ export class Stage {
     this.composer?.dispose(); this.composer = undefined; this.bloom = undefined;
     if (high && !this.o.alpha) {
       const t = new THREE.WebGLRenderTarget(4, 4, { type: THREE.HalfFloatType, samples: 4 }), c = new EffectComposer(this.gl, t);
-      this.bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.2, 0.5, 1.35);
+      this.bloom = new UnrealBloomPass(new THREE.Vector2(256, 256), 0.2, 0.5, this.glare);
       c.addPass(new RenderPass(this.scene, this.cam)); c.addPass(this.bloom); c.addPass(new OutputPass()); this.composer = c;
     } else this.gl.setPixelRatio(Math.min(this.gl.getPixelRatio(), 1.25));
     if (!this.o.alpha) { const c = this.composer ? untone(MAT, EXPOSURE) : new THREE.Color(MAT); this.scene.background = c; this.scene.fog = new THREE.Fog(this.composer ? c : untone(MAT, EXPOSURE), 5.5, 10); }
@@ -295,6 +296,8 @@ export class Stage {
       this.dress(m, p.id, r);
     }
     for (const [k, m] of this.partMesh) if (!seen.has(k)) { m.removeFromParent(); m.geometry.dispose(); this.partMesh.delete(k); }
+    // Pale bone and bright metal of a brought-along model are not lamps.
+    this.glare = suit.some((q) => this.partMesh.get(q.key)?.geometry.userData.skins) ? 3.2 : 1.35; if (this.bloom) this.bloom.threshold = this.glare;
     this.recolor(r); this.place();
     return suit;
   }
