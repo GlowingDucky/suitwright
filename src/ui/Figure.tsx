@@ -4,7 +4,7 @@ import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
 import { create } from 'zustand';
 import { rigFor } from '../engine/body';
 import { ask } from '../engine/client';
-import { FIGURE_PARTS, ROLES } from '../engine/figure';
+import { FIGURE_PARTS, hangs, ROLES } from '../engine/figure';
 import { bodyKey, type Raw } from '../engine/import';
 import { activeParts, PARTS } from '../engine/parts';
 import { wallFor } from '../engine/setting';
@@ -21,16 +21,16 @@ import { extOf, type Pack, unpack } from './pack';
 import { go } from './route';
 
 const phone = () => Math.min(screen.width, screen.height) < 700;
-interface S { fig: Fig | null; part: Uint8Array | null; busy: string; error: string; off: number[]; out: string[]; /** Which loose part each triangle belongs to, and the loose parts that are left out. */ shell: Int32Array | null; gone: Set<number>; /** Main colours that are left out. */ hide: number[]; sel: { code: number; layer: number; shell: number } | null; hover: number }
-export const useFigure = create<S>(() => ({ fig: null, part: null, busy: '', error: '', off: [], out: [], shell: null, gone: new Set(), hide: [], sel: null, hover: -1 }));
+interface S { fig: Fig | null; part: Uint8Array | null; busy: string; error: string; off: number[]; out: string[]; /** Which loose part each triangle belongs to, and the loose parts that are left out. */ shell: Int32Array | null; gone: Set<number>; /** How many loose parts were left out because they hang like cloth. */ cloth: number; /** Main colours that are left out. */ hide: number[]; sel: { code: number; layer: number; shell: number } | null; hover: number }
+export const useFigure = create<S>(() => ({ fig: null, part: null, busy: '', error: '', off: [], out: [], shell: null, gone: new Set(), cloth: 0, hide: [], sel: null, hover: -1 }));
 const put = useFigure.setState, get = useFigure.getState;
 /** Opens a character and sorts it into pieces. */
 export async function openFigure(src: File | Pack | Raw) {
-  put({ fig: null, part: null, error: '', busy: 'Opening the file', off: [], out: [], shell: null, gone: new Set(), hide: [], sel: null }); go('create-figure'); await new Promise((r) => setTimeout(r, 60));
+  put({ fig: null, part: null, error: '', busy: 'Opening the file', off: [], out: [], shell: null, gone: new Set(), cloth: 0, hide: [], sel: null }); go('create-figure'); await new Promise((r) => setTimeout(r, 60));
   try {
     const pack: Pack | null = 'model' in src ? src : src instanceof File ? (extOf(src.name) === 'zip' ? (await unpack([src])).packs[0] : { model: src, pics: new Map(), more: [] }) : null, fig = pack ? await readFigure(pack, phone() ? 190 : 620, phone() ? 1024 : 2048, (busy) => put({ busy })) : figureOf(src as Raw); put({ busy: 'Sorting it into pieces' });
     const r = (await ask({ t: 'split', pos: fig.pos, code: fig.code, layer: fig.layer, frame: fig.frame }).done)[0]; if (!r || !('split' in r)) throw new Error('This figure could not be split.');
-    put({ fig, part: r.split, shell: r.shells, busy: '', off: fig.layers.flatMap((l, i) => (l.off ? [i] : [])), out: ['hand'] });
+    const cloth = hangs(fig.pos, r.shells, fig.code, fig.frame); put({ fig, part: r.split, shell: r.shells, gone: new Set(cloth), cloth: cloth.length, busy: '', off: fig.layers.flatMap((l, i) => (l.off ? [i] : [])), out: ['hand'] });
   } catch (e) { put({ busy: '', error: (e as Error).message }); }
 }
 const label = (c: number) => { const d = PARTS[FIGURE_PARTS[c >> 1]]; return d.lr ? `${d.label}, ${c & 1 ? 'right' : 'left'}` : d.label; };
@@ -104,6 +104,7 @@ export function Figure() {
       {(fig.credit.author || fig.credit.license) && <p className="by">Model{fig.credit.author ? ` by ${fig.credit.author.replace(/\s*\(http.*$/, '')}` : ''}{fig.credit.license ? `, ${fig.credit.license.replace(/\s*\(http.*$/, '')}` : ''}{/^https:\/\//.test(fig.credit.source ?? '') && <>. <a href={fig.credit.source} target="_blank" rel="noreferrer">Source</a></>}</p>}
       <p className="note">The uploader's licence covers their work. A character from a game or film also belongs to its studio, so ask before you share or sell what you make.</p>
       {!fig.bones && <p className="alert soft"><Icon n="warn" />This file has no skeleton, so the joints are a guess. It works best for a figure that stands straight.</p>}
+      {s.cloth > 0 && <p className="alert soft"><Icon n="warn" /><span>{s.cloth} loose {s.cloth === 1 ? 'part hangs' : 'parts hang'} like cloth and {s.cloth === 1 ? 'is' : 'are'} left out, because printed skirts and capes become solid blocks. Sew {s.cloth === 1 ? 'it' : 'them'}. {gone.size > 0 && <button className="link" onClick={() => put({ gone: new Set(), cloth: 0 })}>Use {s.cloth === 1 ? 'it' : 'them'} anyway</button>}</span></p>}
       <h2>Pieces</h2><p className="note">Fitted to {body.name === 'Me' ? 'you' : body.name}. Left and right may differ. Fingers rarely print well, so hands start switched off.</p>
       <div className="chipset" role="group" aria-label="Pieces to make">{kinds.map((p) => <button key={p} className="btn small" aria-pressed={has(p)} onClick={() => toggle(p, !has(p))}>{PARTS[p].label}</button>)}</div>
       {fig.layers.length > 1 && <><h2>Materials</h2><p className="note">Skin, cloth, fur and chain mail are better worn or sewn than printed. Point at a name to see where it is.</p><div className="mats-list">{fig.layers.map((l, i) => <div key={i} onPointerEnter={(e) => e.pointerType === 'mouse' && put({ hover: i })} onPointerLeave={() => put({ hover: -1 })}><Check on={!off.includes(i)} onChange={(v) => put({ off: v ? off.filter((q) => q !== i) : [...off, i] })}><i style={{ background: l.tone }} />{l.name}</Check></div>)}</div></>}

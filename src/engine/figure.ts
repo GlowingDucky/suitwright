@@ -167,6 +167,20 @@ export function splitFigure(p: Float32Array, code: Uint8Array, layer: Uint8Array
   return out;
 }
 
+/** Loose parts that hang down away from the legs or the back, the way skirts, capes and tabards do. */
+export function hangs(p: Float32Array, shell: Int32Array, code: Uint8Array, f: Frame): number[] {
+  const n = shell.length, sum = new Map<number, [number, number, number, number]>(), hip = f.hip[1], tall = f.neck[1] - (f.leg.L[2][1] + f.leg.R[2][1]) / 2, line = (c: Chain, y: number): V3 => { for (let i = 0; i < 3; i++) if (y >= c[i + 1][1] || i === 2) { const t = clamp((c[i][1] - y) / Math.max(1, c[i][1] - c[i + 1][1]), 0, 1); return add(c[i], mul(sub(c[i + 1], c[i]), t)); } return c[3]; };
+  // Some figures have legs like trees. What counts as away from the leg follows from how thick the legs are.
+  const near = (m: V3) => Math.min(...(['L', 'R'] as const).map((q) => { const c = line(f.leg[q], m[1]); return Math.hypot(m[0] - c[0], m[2] - c[2]); })), leg: number[] = []; for (let i = 0; i < n; i += 7) if (code[i] >> 1 === ROLES.indexOf('shin')) leg.push(near([p[i * 9], p[i * 9 + 1], p[i * 9 + 2]])); leg.sort((a, b) => a - b); const away = Math.max(tall * 0.105, (leg[leg.length >> 1] ?? 0) * 1.7);
+  for (let i = 0; i < n; i++) {
+    const o = i * 9, u: V3 = [p[o + 3] - p[o], p[o + 4] - p[o + 1], p[o + 5] - p[o + 2]], v: V3 = [p[o + 6] - p[o], p[o + 7] - p[o + 1], p[o + 8] - p[o + 2]], A = len(cross(u, v)), m: V3 = [(p[o] + p[o + 3] + p[o + 6]) / 3, (p[o + 1] + p[o + 4] + p[o + 7]) / 3, (p[o + 2] + p[o + 5] + p[o + 8]) / 3], s = sum.get(shell[i]) ?? [0, 0, 1e9, -1e9]; s[0] += A; s[2] = Math.min(s[2], m[1]); s[3] = Math.max(s[3], m[1]);
+    if (m[1] < hip - tall * 0.1 && m[1] > f.leg.L[2][1]) { if (near(m) > away) s[1] += A; }
+    else if (m[1] < f.neck[1] - tall * 0.12 && m[2] < Math.min(f.hip[2], f.neck[2]) - tall * 0.2) s[1] += A; // a cape behind the back
+    sum.set(shell[i], s);
+  }
+  return [...sum].filter(([, [a, far, lo, hi]]) => a > (tall * tall) / 600 && far / a > 0.3 && hi - lo > tall * 0.17).map(([s]) => s);
+}
+
 type M4 = ArrayLike<number>;
 const app = (m: M4, p: V3): V3 => [m[0] * p[0] + m[4] * p[1] + m[8] * p[2] + m[12], m[1] * p[0] + m[5] * p[1] + m[9] * p[2] + m[13], m[2] * p[0] + m[6] * p[1] + m[10] * p[2] + m[14]];
 const back = (m: M4, p: V3): V3 => { const d: V3 = [p[0] - m[12], p[1] - m[13], p[2] - m[14]]; return [m[0] * d[0] + m[1] * d[1] + m[2] * d[2], m[4] * d[0] + m[5] * d[1] + m[6] * d[2], m[8] * d[0] + m[9] * d[1] + m[10] * d[2]]; };
